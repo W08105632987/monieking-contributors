@@ -153,6 +153,12 @@ class Settings(BaseSettings):
     HEALTH_CHECK_DB_LATENCY_WARN_MS: int = 500
     HEALTH_CHECK_DB_LATENCY_CRITICAL_MS: int = 2000
 
+    # ── Log retention (keeps the free database small; only health_check_results and analytics_events are touched) ──
+    LOG_RETENTION_ENABLED: bool = True      # false = the nightly prune does nothing
+    LOG_RETENTION_DRY_RUN: bool = False     # true = only count and log what WOULD be removed
+    HEALTH_RETENTION_DAYS: int = 7          # never less than 3, whatever is set here
+    ANALYTICS_RETENTION_DAYS: int = 60      # never less than 14, whatever is set here
+
     # ── Financial constants ───────────────────────────────────────
     CARD_TOTAL_MONTHS: int = 12
     CARD_DAYS_PER_MONTH: int = 31

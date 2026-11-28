@@ -29,6 +29,30 @@ DEFAULT_THRESHOLD = 30
 DEFAULT_MIN_ATTEMPTS = 5
 DEFAULT_WINDOW_MINUTES = 180
 
+# The list of active billers (hundreds of rows) was re-read from the database on every bills screen and health check.
+# It only changes when billers are synced or switched on/off, so each server process keeps its own copy for a minute.
+# It holds plain tuples (never ORM objects), so it is safe to share between requests. A change shows up within a minute.
+_ACTIVE_BILLERS_TTL = 60.0
+_ACTIVE_BILLERS_CACHE: dict[str, tuple[float, tuple]] = {}
+
+
+def clear_active_billers_cache() -> None:
+    _ACTIVE_BILLERS_CACHE.clear()
+
+
+async def _active_biller_rows(db: AsyncSession, category) -> tuple:
+    key = str(getattr(category, "value", category)) if category else "*"
+    now = time.monotonic()
+    hit = _ACTIVE_BILLERS_CACHE.get(key)
+    if hit is not None and now - hit[0] < _ACTIVE_BILLERS_TTL:
+        return hit[1]
+    rows_q = select(Biller.id, Biller.monnify_biller_id, Biller.name, Biller.category).where(Biller.is_active.is_(True))
+    if category:
+        rows_q = rows_q.where(Biller.category == category)
+    rows = tuple(tuple(r) for r in (await db.execute(rows_q)).all())
+    _ACTIVE_BILLERS_CACHE[key] = (now, rows)
+    return rows
+
 
 def level_for(success_rate: float | None, attempts: int, *, min_attempts: int, threshold: int) -> str:
     if success_rate is None or attempts < min_attempts:
@@ -72,12 +96,9 @@ async def provider_stats(db: AsyncSession, category: str | None = None) -> dict:
         q = q.where(Biller.category == category)
     by_provider = {pid: make_stat(int(c), int(f), min_attempts=min_attempts, threshold=threshold) for pid, c, f in (await db.execute(q)).all()}
 
-    rows_q = select(Biller.id, Biller.monnify_biller_id, Biller.name, Biller.category).where(Biller.is_active.is_(True))
-    if category:
-        rows_q = rows_q.where(Biller.category == category)
     unknown = make_stat(0, 0, min_attempts=min_attempts, threshold=threshold)
     by_biller, names = {}, {}
-    for bid, pid, name, cat in (await db.execute(rows_q)).all():
+    for bid, pid, name, cat in await _active_biller_rows(db, category):
         stat = by_provider.get(pid, unknown)
         by_biller[str(bid)] = {**stat, "provider": pid}
         names.setdefault(pid, name)

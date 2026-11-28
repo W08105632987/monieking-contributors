@@ -117,19 +117,19 @@ async def _details_bill_payment(db: AsyncSession, entity_id: uuid.UUID) -> dict[
 
 
 async def _details_techhub_lookup(db: AsyncSession, entity_id: uuid.UUID) -> dict[str, Any]:
-    from app.verification.models import VerificationLookup
-    row = await db.get(VerificationLookup, entity_id)
+    from app.verification.models import VerificationLookup, lookup_no_blobs
+    row = await db.get(VerificationLookup, entity_id, options=lookup_no_blobs())   # only kind and id are read
     if not row:
         return {}
     return {"Service": f"{row.kind.upper()} verification", "Reference": f"MK-VF-{row.id.hex[:12].upper()}"}
 
 
 async def _details_techhub_slip(db: AsyncSession, entity_id: uuid.UUID) -> dict[str, Any]:
-    from app.verification.models import VerificationSlip, VerificationLookup
-    row = await db.get(VerificationSlip, entity_id)
+    from app.verification.models import VerificationSlip, VerificationLookup, lookup_no_blobs, slip_no_blobs
+    row = await db.get(VerificationSlip, entity_id, options=slip_no_blobs())   # only tier and lookup_id are read
     if not row:
         return {}
-    lookup = await db.get(VerificationLookup, row.lookup_id)
+    lookup = await db.get(VerificationLookup, row.lookup_id, options=lookup_no_blobs())   # only kind is read
     kind = lookup.kind.upper() if lookup else "ID"
     return {"Service": f"{kind} {row.tier.title()} slip"}
 

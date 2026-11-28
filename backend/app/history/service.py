@@ -12,7 +12,7 @@ from app.models.identity_service import IdentityService, IdentityServiceRequest
 from app.models.manual_service_request import ManualServiceRequest
 from app.history.feed import (_BILL_UNPAID, _manual_title, _v, bill_item, identity_item, manual_item,
                               merge, verification_item)
-from app.verification.models import VerificationLookup
+from app.verification.models import VerificationLookup, lookup_no_blobs
 
 
 
@@ -47,8 +47,9 @@ async def build_feed(db: AsyncSession, *, actor_id: uuid.UUID, is_officer: bool,
         .order_by(BillPaymentRequest.created_at.desc()).limit(limit))).all()
     items += [bill_item(r, f"{n} · {p}") for r, n, p in bills if _v(r.status) not in _BILL_UNPAID]
 
-    q = select(VerificationLookup).where(VerificationLookup.customer_id == customer_id,
-                                         VerificationLookup.status != "pending")
+    # verification_item() reads only summary fields, so the encrypted blobs are not downloaded for the feed.
+    q = select(VerificationLookup).options(*lookup_no_blobs()).where(VerificationLookup.customer_id == customer_id,
+                                                                     VerificationLookup.status != "pending")
     if is_officer:   # an officer sees only the checks they ran themselves
         q = q.where(VerificationLookup.officer_id == actor_id)
     ver = (await db.execute(q.order_by(VerificationLookup.created_at.desc()).limit(limit))).scalars().all()

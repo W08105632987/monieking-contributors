@@ -4,13 +4,26 @@ from datetime import datetime, timezone
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, defer, mapped_column
 
 from app.core.database import Base
 
 
 def _now():
     return datetime.now(timezone.utc)
+
+
+# ── Egress guard ──────────────────────────────────────────────────────────────
+# The encrypted result / PDF / photo columns are large (often ~1 MB per row). A query that only needs the
+# summary fields (history feed, lists, receipts) must NOT download them. Pass these as `.options(...)` to
+# such queries only. A query that really reads a blob (opening a result, building a slip PDF) must NOT use
+# them: reading a deferred column on an async session raises an error instead of quietly fetching it.
+def lookup_no_blobs():
+    return (defer(VerificationLookup.result_enc), defer(VerificationLookup.pdf_enc), defer(VerificationLookup.photo_enc))
+
+
+def slip_no_blobs():
+    return (defer(VerificationSlip.pdf_enc),)
 
 
 class VerificationLookup(Base):

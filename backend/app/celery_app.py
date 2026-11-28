@@ -24,7 +24,7 @@ celery_app = Celery(
     "monieking",
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
-    include=["app.tasks.pricing", "app.tasks.health_monitor", "app.tasks.verification_purge", "app.tasks.job_expiry", "app.tasks.provider_poll", "app.tasks.food_conversion", "app.tasks.bill_resolver", "app.tasks.vtu_sync", "app.tasks.funds_watch"],
+    include=["app.tasks.pricing", "app.tasks.health_monitor", "app.tasks.verification_purge", "app.tasks.job_expiry", "app.tasks.provider_poll", "app.tasks.food_conversion", "app.tasks.bill_resolver", "app.tasks.vtu_sync", "app.tasks.funds_watch", "app.tasks.log_retention"],
 )
 
 celery_app.conf.update(
@@ -91,6 +91,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.funds_watch.watch_settlement",
         # Every 30 minutes: alerts when Monnify payments are still unsettled after their expected settlement day.
         "schedule": crontab(minute="*/30"),
+    },
+    "prune-log-tables": {
+        "task": "app.tasks.log_retention.prune_log_tables",
+        # 02:30 UTC = 03:30 in Lagos, the quietest hour. Removes old rows from health_check_results and
+        # analytics_events ONLY, in small batches (see app/core/log_retention.py).
+        "schedule": crontab(hour=2, minute=30),
     },
     "poll-provider-tickets": {
         "task": "app.tasks.provider_poll.poll_provider_tickets",
