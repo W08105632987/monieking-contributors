@@ -186,6 +186,8 @@ async def check_traffic(db: AsyncSession) -> dict:
 ALL_CHECKS_DB = ["database", "transactions", "traffic", "bills", "db_load", "integrity", "fraud"]   # need a db session
 ALL_CHECKS_NO_DB = ["redis", "monnify", "termii", "monnify_api", "vtu_api", "monnify_status", "resources", "error_rate", "sms", "alerting"]   # don't
 
+HISTORY_MAX_ROWS = 400   # newest rows returned in the status "history" (about 24 per check)
+
 STATUS_EMOJI = {"healthy": "\u2705", "degraded": "\u26a0\ufe0f", "down": "\U0001f534"}
 
 
@@ -304,11 +306,14 @@ async def get_current_status(db: AsyncSession) -> dict:
                 "metrics": row.metrics, "checked_at": row.checked_at,
             }
 
-    history_rows = (await db.execute(
+    # Up to a day of results for every check was thousands of rows on every refresh of the health page. Neither
+    # health page draws this list, so it is capped to the newest rows (returned oldest first, as before).
+    history_rows = list(reversed((await db.execute(
         select(HealthCheckResult)
         .where(HealthCheckResult.checked_at >= datetime.now(timezone.utc) - timedelta(hours=24))
-        .order_by(HealthCheckResult.checked_at.asc())
-    )).scalars().all()
+        .order_by(HealthCheckResult.checked_at.desc())
+        .limit(HISTORY_MAX_ROWS)
+    )).scalars().all()))
 
     return {
         "checks": list(latest.values()),

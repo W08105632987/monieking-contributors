@@ -30,7 +30,8 @@ from app.verification import constants as C
 from app.verification import crypto
 from app.verification import extract as X
 from app.verification import settings as S
-from app.verification.models import VerificationLookup, VerificationServiceState, VerificationSlip
+from app.verification.models import (VerificationLookup, VerificationServiceState, VerificationSlip,
+                                     lookup_no_blobs, slip_no_blobs)
 from app.verification.normalize import InputError, mask_id, mask_name, normalize_inputs
 from app.verification.photo import extract_portrait
 from app.verification.sheet_pdf import build_sheet_pdf, full_name
@@ -182,7 +183,9 @@ def lookup_summary_view(row: VerificationLookup) -> dict:
 async def lookup_full_view(db: AsyncSession, row: VerificationLookup) -> dict:
     """Summary plus, while inside the retention window, the decrypted result."""
     view = lookup_summary_view(row)
-    slips = (await db.execute(select(VerificationSlip).where(VerificationSlip.lookup_id == row.id))).scalars().all()
+    # Only the tier and purged_at are read here, so the slip PDF itself is not downloaded.
+    slips = (await db.execute(select(VerificationSlip).options(*slip_no_blobs())
+                              .where(VerificationSlip.lookup_id == row.id))).scalars().all()
     view["slips"] = sorted(s.tier for s in slips if s.purged_at is None)
     view["result"], view["photo_b64"] = None, None
     if row.status == "found" and not _expired(row) and row.result_enc:
@@ -473,7 +476,8 @@ async def list_lookups(db: AsyncSession, *, actor: User, customer_id: uuid.UUID 
     target = actor.id if role == "customer" else customer_id
     if target is None:
         raise HTTPException(status_code=400, detail="customer_id is required.")
-    q = select(VerificationLookup).where(VerificationLookup.customer_id == target)
+    # A list only shows summaries (lookup_summary_view), so the encrypted blobs are not downloaded.
+    q = select(VerificationLookup).options(*lookup_no_blobs()).where(VerificationLookup.customer_id == target)
     if kind in C.KINDS:
         q = q.where(VerificationLookup.kind == kind)
     q = q.where(VerificationLookup.status != "pending").order_by(VerificationLookup.created_at.desc()).limit(limit)
