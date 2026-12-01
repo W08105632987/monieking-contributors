@@ -69,10 +69,13 @@ async def down_since(name: str) -> float | None:
         return None
 
 
-async def mark_down(name: str, seconds: int = DOWN_TTL_SECONDS) -> None:
+async def mark_down(name: str, seconds: int = DOWN_TTL_SECONDS, *, incident: bool = False) -> None:
+    """incident=True is the automatic pause for a broken supplier platform: a stray successful call must NOT lift it, only clean probes do."""
     try:
         r = await _redis()
         await r.set(f"prov:down:{name}", "1", ex=seconds)
+        if incident:
+            await r.set(f"prov:incident:{name}", "1", ex=seconds)
         # Record when the supplier went down (only on first trip, not on re-marks)
         await r.set(f"prov:down_since:{name}", __import__("time").time(), nx=True, ex=seconds + 3600)
     except Exception:  # noqa: BLE001
@@ -81,7 +84,7 @@ async def mark_down(name: str, seconds: int = DOWN_TTL_SECONDS) -> None:
 
 async def clear_down(name: str) -> None:
     try:
-        await (await _redis()).delete(f"prov:down:{name}", f"prov:fail:{name}", f"prov:down_since:{name}")
+        await (await _redis()).delete(f"prov:down:{name}", f"prov:fail:{name}", f"prov:down_since:{name}", f"prov:incident:{name}", f"prov:infra:{name}")
     except Exception:  # noqa: BLE001
         pass
 
@@ -104,7 +107,10 @@ async def note_failure(name: str) -> bool:
 
 async def note_success(name: str) -> None:
     try:
-        await (await _redis()).delete(f"prov:fail:{name}", f"prov:down:{name}", f"prov:down_since:{name}")
+        r = await _redis()
+        if await r.get(f"prov:incident:{name}"):
+            return                       # paused for an incident: one lucky success (a purchase already in flight) does not prove recovery
+        await r.delete(f"prov:fail:{name}", f"prov:down:{name}", f"prov:down_since:{name}")
     except Exception:  # noqa: BLE001
         pass
 

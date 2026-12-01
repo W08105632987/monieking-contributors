@@ -300,6 +300,11 @@ def _bill_row(cat: str, label: str, prov: str, markup: int, commission: int, n: 
     return row
 
 
+_GROUPS_KINDS = (("subscription", "Groups: Premium subscriptions"), ("withdrawal_fee", "Groups: withdrawal charges"), ("contribution_fee", "Groups: contribution charges"))
+_GROUPS_NOTE = ("MonieKing's own income from MonieKing Groups. Group contributions themselves are held for the groups and are never income. "
+                "Withdrawal charges stay in the Cooperative bank until settled to MonieKing each month.")
+
+
 async def service_rows(db: AsyncSession, start: datetime, end: datetime, rates: dict | None = None) -> list[dict]:
     rates = rates if rates is not None else await _all_rates(db)
     P = {"s": start, "e": end}
@@ -393,6 +398,19 @@ async def service_rows(db: AsyncSession, start: datetime, end: datetime, rates: 
     (oc, on_) = await _one(db, "SELECT COALESCE(SUM(amount_kobo),0), COUNT(*) FROM officer_commissions WHERE created_at >= :s AND created_at < :e", **P)
     if on_:
         rows.append(_row("officer_commissions", "Affiliated officer commissions", "Withdrawals", 0, oc, on_, 0, "measured", 0, [], "Their share of the withdrawal charge, paid when a withdrawal is marked paid."))
+    # MonieKing Groups: MonieKing's own income, one row per kind so each is reported separately and never mixed with group money.
+    # SMS fees from groups are ordinary sms_fee wallet debits, so the SMS row above already counts them. Test-money groups are excluded.
+    # Savepoint: a database without the Groups tables never breaks the report.
+    try:
+        async with db.begin_nested():
+            got = {k: (int(n), int(t)) for k, n, t in (await db.execute(text(
+                "SELECT kind, COUNT(*), COALESCE(SUM(amount_kobo),0) FROM mg_fee_ledger WHERE NOT is_test AND kind IN ('subscription','withdrawal_fee','contribution_fee') "
+                "AND created_at >= :s AND created_at < :e GROUP BY kind"), P)).all()}
+            for kind, label in _GROUPS_KINDS:
+                if kind in got:
+                    rows.append(_row(f"groups_{kind}", label, "Groups", got[kind][1], 0, got[kind][0], 0, "measured", 0, [], _GROUPS_NOTE))
+    except Exception:   # noqa: BLE001
+        pass
     return rows
 
 
@@ -614,6 +632,17 @@ async def service_rows_multi(db: AsyncSession, windows: list[Window], rates: dic
     for i in range(W):
         if oc[i][1]:
             out[i].append(_row("officer_commissions", "Affiliated officer commissions", "Withdrawals", 0, oc[i][0], oc[i][1], 0, "measured", 0, [], "Their share of the withdrawal charge, paid when a withdrawal is marked paid."))
+    try:   # MonieKing Groups income, see service_rows()
+        async with db.begin_nested():
+            by_kind: dict[str, dict[int, tuple[int, int]]] = {}
+            for i, (kind, n, t) in await _grouped(db, windows, "created_at", "COUNT(*), COALESCE(SUM(amount_kobo),0)", "mg_fee_ledger",
+                                                  "NOT is_test AND kind IN ('subscription','withdrawal_fee','contribution_fee')", keys="kind"):
+                by_kind.setdefault(kind, {})[i] = (int(n), int(t))
+            for kind, label in _GROUPS_KINDS:
+                for i, (n, t) in sorted(by_kind.get(kind, {}).items()):
+                    out[i].append(_row(f"groups_{kind}", label, "Groups", t, 0, n, 0, "measured", 0, [], _GROUPS_NOTE))
+    except Exception:   # noqa: BLE001
+        pass
     return out
 
 
@@ -718,8 +747,27 @@ async def obligations(db: AsyncSession) -> dict:
     (off_earned,) = await _one(db, "SELECT COALESCE(SUM(amount_kobo),0) FROM officer_commissions")
     (off_paid,) = await _one(db, "SELECT COALESCE(SUM(amount_kobo),0) FROM officer_payouts WHERE status = 'paid'")
     owed = int(worker_bal) + int(worker_pending) + max(0, int(off_earned) - int(off_paid))
+    # MonieKing Groups: contributions were taken out of wallets, so wallet totals fell, but that money still sits in Monnify and belongs to the groups.
+    # Without this line "should hold" would drop and a director could mistake group money for profit. Only REAL money counts (test groups are excluded).
+    grp = await _groups_position(db)
     return {"wallets": int(wallets), "pending_payouts": int(pending), "jobs": int(jobs_kobo), "jobs_count": int(jobs_n), "owed": owed,
-            "total": int(wallets) + int(pending) + int(jobs_kobo) + owed}
+            "groups_in_monnify": grp["in_monnify"], "groups_in_transit": grp["in_transit"], "groups_in_bank": grp["in_bank"], "groups_owed_to_groups": grp["owed_to_groups"],
+            "groups_owed_to_monieking": grp["owed_to_monieking"], "groups_bank_owes_monnify": grp["bank_owes_monnify"],
+            "total": int(wallets) + int(pending) + int(jobs_kobo) + owed + grp["in_monnify"]}
+
+
+async def _groups_position(db: AsyncSession) -> dict:
+    """Where MonieKing Groups money (real, not test) is: Monnify (counts toward what must be held), in transit, or the Cooperative bank (not ours to count)."""
+    zero = {"in_monnify": 0, "in_transit": 0, "in_bank": 0, "owed_to_groups": 0, "owed_to_monieking": 0, "bank_owes_monnify": 0}
+    try:
+        async with db.begin_nested():
+            rows = (await db.execute(text("SELECT bucket, COALESCE(SUM(delta_kobo),0) FROM mg_treasury_journal WHERE NOT is_test GROUP BY bucket"))).all()
+    except Exception:   # noqa: BLE001  (old database without the Groups tables)
+        return zero
+    b = {k: int(v) for k, v in rows}
+    m = b.get("monnify_group", 0)
+    return {"in_monnify": max(m, 0), "bank_owes_monnify": max(-m, 0), "in_transit": b.get("in_transit", 0), "in_bank": b.get("coop_bank", 0),
+            "owed_to_groups": b.get("group_pools", 0), "owed_to_monieking": b.get("fees_payable", 0)}
 
 
 async def holdings(db: AsyncSession) -> dict:
@@ -738,7 +786,10 @@ async def holdings(db: AsyncSession) -> dict:
     return {"wallet_balances_kobo": int(wallets), "pending_payouts_kobo": int(pending), "avg_daily_outgoings_kobo": int(daily), "buffer_days": days,
             "buffer_kobo": int(buffer),
             "in_progress_jobs_kobo": int(jobs_kobo), "in_progress_jobs": int(jobs_n), "owed_commissions_kobo": owed,
-            "should_hold_kobo": int(wallets) + int(pending) + int(jobs_kobo) + owed + int(buffer)}
+            "groups_in_monnify_kobo": ob["groups_in_monnify"], "groups_in_transit_kobo": ob["groups_in_transit"], "groups_in_cooperative_bank_kobo": ob["groups_in_bank"],
+            "groups_owed_to_groups_kobo": ob["groups_owed_to_groups"], "groups_owed_to_monieking_kobo": ob["groups_owed_to_monieking"],
+            "groups_bank_owes_monnify_kobo": ob["groups_bank_owes_monnify"],
+            "should_hold_kobo": int(wallets) + int(pending) + int(jobs_kobo) + owed + ob["groups_in_monnify"] + int(buffer)}
 
 
 # ── money trail: every wallet movement, and where the report counts it ────────
@@ -757,6 +808,9 @@ _TRAIL: dict[tuple[str, str], tuple[str, str, str | None]] = {
     ("credit", "withdrawal"):            ("Withdrawal reversals", "customer_money", "withdrawals"),
     ("debit", "contribution_card"):      ("Card contributions from wallets", "customer_money", None),
     ("credit", "contribution_card"):     ("Card refunds to wallets", "customer_money", None),
+    ("debit", "mg_contribution"):        ("MonieKing Groups: contributions paid into groups", "group_money", None),
+    ("credit", "mg_payout"):             ("MonieKing Groups: refunds and payouts credited to wallets", "group_money", None),
+    ("debit", "mg_subscription"):        ("MonieKing Groups: Premium subscriptions", "group_revenue", None),
     ("debit", "coop"):                   ("Cooperative module", "separate_ledger", None),
     ("credit", "coop"):                  ("Cooperative module", "separate_ledger", None),
 }
@@ -767,6 +821,8 @@ _TREATMENT_TEXT = {
     "refund": "Money returned to customers; those jobs earn nothing.",
     "customer_money": "Belongs to customers (savings, wallet balance, payouts). Not income.",
     "separate_ledger": "Tracked in the cooperative's own ledger, not in this report.",
+    "group_money": "Held for MonieKing Groups (a liability to the groups, with its own books). Not income.",
+    "group_revenue": "Counted as income in the Groups rows. The money itself stays here in Monnify.",
     "unmapped": "Not counted anywhere. Check it.",
 }
 

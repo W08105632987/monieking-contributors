@@ -1,4 +1,6 @@
+import { useRef } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import axios from 'axios'
 import { withPin, PinCancelled } from '@/lib/pin'
 import { confirmIfRisky } from '@/hooks/useBillHealth'
 import { api } from '@/lib/api'
@@ -25,18 +27,27 @@ export function useValidateBill() {
 
 export function usePayBill(customerId?: string) {
   const qc = useQueryClient()
+  // One key per purchase intent. If the call times out and the customer taps Pay again for the SAME purchase, the same key is
+  // sent, so the server returns the original payment instead of charging twice. It resets once the server has given a
+  // definite answer (success, or a clear refusal), and a different purchase gets a new key.
+  const intent = useRef<{ fingerprint: string; key: string } | null>(null)
   return useMutation({
     mutationFn: async (body: {
       biller_id: string; customer_reference: string
       amount_kobo?: number | null; quantity?: number; validation_reference?: string | null
     }) => {
+      const fingerprint = [body.biller_id, body.customer_reference, body.amount_kobo ?? '', body.quantity ?? 1, customerId ?? ''].join('|')
+      if (!intent.current || intent.current.fingerprint !== fingerprint) {
+        intent.current = { fingerprint, key: crypto.randomUUID() }
+      }
+      const idempotency_key = intent.current.key
       // A struggling biller (success rate under the director's threshold) or a Monnify outage: warn first, let them choose.
       // Declining counts as cancelling, which every pay screen already ignores silently.
       if (!(await confirmIfRisky(body.biller_id))) throw new PinCancelled()
       // The person tapping Pay confirms with their own 4-digit PIN (an officer paying for a customer uses the officer's PIN).
       return withPin(async (pin) => {
         const { data } = await api.post<BillPaymentRequest>(
-          '/bill-payments/pay', { ...body, pin },
+          '/bill-payments/pay', { ...body, pin, idempotency_key },
           // Electricity vends (AEDC and others) can take well over the app's usual 20s: the server
           // checks the meter, then waits on the provider. Giving up early meant no receipt and no token
           // even though the payment went through, so this call waits longer than any other.
@@ -46,6 +57,7 @@ export function usePayBill(customerId?: string) {
       }, { title: 'Confirm with your PIN', message: 'Enter your 4-digit payment PIN to complete this payment.', processing: 'Processing your payment…' })
     },
     onSuccess: () => {
+      intent.current = null
       // Wallet balance changed — same invalidation pattern used by
       // useCards/useWithdrawals after any spend. Also invalidate
       // wallet-transactions: it's a separate cache from ['wallet'], and
@@ -56,7 +68,9 @@ export function usePayBill(customerId?: string) {
       qc.invalidateQueries({ queryKey: ['wallet-transactions'] })
       qc.invalidateQueries({ queryKey: ['service-history'] })
     },
-    onError: () => {
+    onError: (e) => {
+      // A clear answer from the server (e.g. 400 insufficient balance) ends this intent; a timeout / dropped connection keeps the key.
+      if (axios.isAxiosError(e) && e.response) intent.current = null
       // If the call timed out the payment may still have gone through — refresh what the person sees.
       qc.invalidateQueries({ queryKey: ['wallet'] })
       qc.invalidateQueries({ queryKey: ['service-history'] })
@@ -75,7 +89,7 @@ export function useBillRequest(id: string | null | undefined, initial?: BillPaym
       const r = q.state.data
       if (!r) return false
       const waitingForToken = r.status === 'completed' && r.biller_category === 'electricity' && !r.token
-      return r.status === 'pending' || waitingForToken ? 4000 : false
+      return r.status === 'pending' || waitingForToken ? 5000 : false
     },
     refetchIntervalInBackground: false,
   })
@@ -131,7 +145,7 @@ export function useUpdateBillsConfig() {
   })
 }
 
-export interface PhoneCheck { valid: boolean; phone: string | null; network: string | null; verified: boolean; message: string | null }
+export interface PhoneCheck { valid: boolean; phone: string | null; network: string | null; verified: boolean; message: string | null; warning?: string | null }
 
 export function usePhoneCheck() {
   return useMutation({

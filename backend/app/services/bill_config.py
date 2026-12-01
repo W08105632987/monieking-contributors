@@ -33,6 +33,7 @@ DEFAULTS: dict = {
     "a2c_max_naira": 5000,                  # per request
     "a2c_daily_max_naira": 10000,           # per customer per day
     "a2c_min_account_age_days": 7,
+    "strict_network_check": False,  # True = refuse a number whose prefix is a different network (ported numbers then fail)
     "networks": {n: True for n in NETWORKS},
     "min_airtime_naira": 50,
     "max_airtime_naira": 50000,

@@ -22,6 +22,9 @@ class TxCategory(str, enum.Enum):
     SMS_FEE             = "sms_fee"
     MANUAL_DEBIT        = "manual_debit"
     AIRTIME_CASH        = "airtime_cash"
+    GROUP_CONTRIBUTION  = "group_contribution"   # MonieKing Groups: money paid into a group
+    GROUP_PAYOUT        = "group_payout"         # MonieKing Groups: a refund or distribution credited to a wallet
+    GROUP_SUBSCRIPTION  = "group_subscription"   # MonieKing Groups: the annual Premium subscription
 
 
 class Wallet(Base):

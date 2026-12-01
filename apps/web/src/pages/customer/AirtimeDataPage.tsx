@@ -106,7 +106,7 @@ export default function AirtimeDataPage() {
         if (seq !== checkSeq.current) return
         setVerified(r.verified)
         if (r.valid) {
-          setPhoneState('ok'); setPhoneMsg(null)
+          setPhoneState('ok'); setPhoneMsg(r.warning ?? null)   // a ported number is fine: warn, never block
           if (!manuallyChosen && r.network && networkOn(r.network as NetworkName)) setNetwork(r.network as NetworkName)
         } else { setPhoneState('bad'); setPhoneMsg(r.message) }
       },
@@ -114,15 +114,11 @@ export default function AirtimeDataPage() {
         if (seq !== checkSeq.current) return
         const m = network ? checkMismatch(phone, network) : null
         setVerified(false)
-        if (m) { setPhoneState('bad'); setPhoneMsg('Wrong network & phone number combination') } else { setPhoneState('ok'); setPhoneMsg(null) }
+        setPhoneState('ok'); setPhoneMsg(m ? 'This number usually belongs to another network. If it was ported, you can continue.' : null)
       },
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phone, network, manuallyChosen])
-
-  // Silent check -- no UI reaction here, this just powers the Pay-time
-  // error. Recomputed on every phone/network change.
-  const mismatch = useMemo(() => (network ? checkMismatch(phone, network) : null), [phone, network])
 
   // Monnify lists each network's data bundles inside its airtime biller too. Until the
   // catalogue has been re-synced with the corrected categories, fixed-price rows under
@@ -180,10 +176,8 @@ export default function AirtimeDataPage() {
     // here, before any network call, so the error is instant and
     // specific rather than whatever generic rejection the provider
     // would return.
-    if (mismatch) {
-      toast.error('Wrong network & phone number combination')
-      return
-    }
+    // A prefix that points to another network is only a hint (number portability), so it never blocks a purchase: the number
+    // check above shows a soft warning, and a strict server setting can still refuse it.
 
     const biller = tab === 'airtime' ? airtimeBiller : selectedPlan
     if (!biller) {
@@ -204,7 +198,7 @@ export default function AirtimeDataPage() {
       {
         biller_id: biller.id,
         customer_reference: phone,
-        amount_kobo: tab === 'airtime' ? (amountNaira as number) * 100 : undefined,
+        amount_kobo: tab === 'airtime' ? Math.round((amountNaira as number) * 100) : undefined,
       },
       {
         onSuccess: (req) => { setShowConfirm(false); setCompletedRequest(req) },
@@ -362,6 +356,9 @@ export default function AirtimeDataPage() {
             </AnimatePresence>
           </div>
           <AnimatePresence>
+            {phoneState === 'ok' && phoneMsg && (
+              <p className="mt-1.5 text-xs font-semibold text-amber-600 dark:text-amber-300">{phoneMsg}</p>
+            )}
             {phoneState === 'bad' && phoneMsg && (
               <motion.p initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="mt-1.5 text-xs font-semibold text-red-600 dark:text-red-300">{phoneMsg}</motion.p>
             )}

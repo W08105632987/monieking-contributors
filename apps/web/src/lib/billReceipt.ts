@@ -38,7 +38,7 @@ export function buildBillReceipt(req: BillPaymentRequest): BillReceiptView {
   const common = {
     status,
     amountKobo: req.amount_charged_kobo ?? req.amount_kobo,
-    reference: req.monnify_transaction_reference ?? req.id,
+    reference: req.monnify_transaction_reference ?? req.provider_reference ?? req.id,
     timestamp: new Date(req.created_at).toLocaleString(),
     failureReason: req.failure_reason ?? (req.status === 'reversed' ? 'This payment was reversed' : undefined),
   }

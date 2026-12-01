@@ -1,9 +1,9 @@
-"""Rules for pruning the two LOG tables that only ever grow: health_check_results and analytics_events.
+"""Rules for pruning the three LOG tables that only ever grow: health_check_results, analytics_events and supplier_balance_log.
 
 Deliberately tiny and dependency-free so it can be unit-tested without a database.
 
 Safety, by design:
-  * Only the two tables named in TARGETS can ever be touched. Nothing here knows about users, wallets, cards,
+  * Only the three tables named in TARGETS can ever be touched. Nothing here knows about users, wallets, cards,
     withdrawals, notifications, bills or verification data.
   * The age is clamped to a floor, so a typo in an environment variable (0, -1, "") can never wipe a whole table.
   * Rows are removed in small batches and the number of batches per run is capped.
@@ -28,6 +28,7 @@ class Target:
 TARGETS = (
     Target("health_check_results", "checked_at", default_days=7, min_days=3),
     Target("analytics_events", "created_at", default_days=60, min_days=14),
+    Target("supplier_balance_log", "at", default_days=30, min_days=7),   # one row per supplier per minute; only a short trend is ever shown
 )
 
 

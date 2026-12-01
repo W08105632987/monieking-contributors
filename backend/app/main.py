@@ -57,6 +57,7 @@ app = FastAPI(
     # public in production — only served when DEBUG is explicitly on.
     docs_url="/docs" if settings.DEBUG else None,
     redoc_url="/redoc" if settings.DEBUG else None,
+    openapi_url="/openapi.json" if settings.DEBUG else None,   # the full endpoint map is reconnaissance too
 )
 
 # ── Rate limiting — was installed, never wired up. Applied per-route
@@ -68,6 +69,22 @@ app.state.limiter = limiter
 from fastapi.responses import JSONResponse as _CoopJSON  # noqa: E402
 from app.coop.errors import CoopError as _CoopError  # noqa: E402
 from app.coop.defs import SettingError as _CoopSettingError  # noqa: E402
+
+
+from app.groups.errors import GroupError as _GroupError  # noqa: E402
+from app.groups.defs import SettingError as _GroupSettingError  # noqa: E402
+
+
+@app.exception_handler(_GroupError)
+async def _group_error_handler(request, exc: _GroupError):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=exc.status, content={"detail": exc.message, "code": exc.code, **({"data": exc.data} if exc.data else {})})
+
+
+@app.exception_handler(_GroupSettingError)
+async def _group_setting_error_handler(request, exc):
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=400, content={"detail": str(exc), "code": "bad_setting"})
 
 
 @app.exception_handler(_CoopError)
@@ -96,8 +113,9 @@ app.add_middleware(
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
-    expose_headers=["*"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Accept-Language", "Idempotency-Key", "X-MonieKing-Client", "X-Requested-With"],
+    expose_headers=["Content-Disposition", "Retry-After"],
+    max_age=600,
 )
 
 
@@ -157,6 +175,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         # strict-origin-when-cross-origin sends only the origin (no path)
         # on cross-origin requests, and full URL on same-origin.
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-site"
+        response.headers["X-Permitted-Cross-Domain-Policies"] = "none"
+        if "server" in response.headers:
+            del response.headers["server"]
 
         # ── Permissions-Policy ──
         # Disables browser features the app never uses (camera, mic,
@@ -213,6 +236,7 @@ from app.api.v1.routes.director_funding_fees import router as director_funding_f
 from app.api.v1.routes.director_accounting import router as director_accounting_router
 from app.api.v1.routes.director_funds import router as director_funds_router
 from app.api.v1.routes.director_monnify import router as director_monnify_router
+from app.api.v1.routes.bills_center import router as bills_center_router
 from app.api.v1.routes.director_journal import router as director_journal_router
 from app.api.v1.routes.community import router as community_router
 from app.api.v1.routes.zone_customers import router as zone_customers_router
@@ -221,6 +245,8 @@ from app.api.v1.routes.worker import router as worker_router
 from app.api.v1.routes.manual_services import router as manual_services_router
 from app.api.v1.routes.service_templates import router as service_templates_router
 from app.api.v1.routes.coop import router as coop_router
+from app.api.v1.routes.groups import router as groups_router
+from app.api.v1.routes.groups_staff import router as groups_staff_router
 from app.api.v1.routes.coop_admin import router as coop_admin_router
 from app.api.v1.routes.coop_admin_more import router as coop_admin_more_router
 from app.api.v1.routes.coop_more import router as coop_more_router
@@ -271,6 +297,8 @@ app.include_router(verification_router, prefix=PREFIX)
 app.include_router(history_router, prefix=PREFIX)
 app.include_router(provider_router, prefix=PREFIX)
 app.include_router(coop_admin_router, prefix=PREFIX)  # before coop_router: fixed /coop/admin paths first
+app.include_router(groups_staff_router, prefix=PREFIX)  # MonieKing Groups: staff side first, fixed /groups-admin paths
+app.include_router(groups_router, prefix=PREFIX)
 app.include_router(coop_admin_more_router, prefix=PREFIX)
 app.include_router(coop_router, prefix=PREFIX)
 app.include_router(coop_more_router, prefix=PREFIX)
@@ -281,6 +309,7 @@ app.include_router(director_funding_fees_router, prefix=PREFIX)
 app.include_router(director_accounting_router, prefix=PREFIX)
 app.include_router(director_funds_router, prefix=PREFIX)
 app.include_router(director_monnify_router, prefix=PREFIX)
+app.include_router(bills_center_router, prefix=PREFIX)
 app.include_router(director_journal_router, prefix=PREFIX)
 app.include_router(community_router, prefix=PREFIX)
 app.include_router(zone_customers_router, prefix=PREFIX)
@@ -364,12 +393,12 @@ async def health_ready():
         async with engine.connect() as conn:
             await _a.wait_for(conn.execute(_t("SELECT 1")), timeout=4)
     except Exception as e:  # noqa: BLE001
-        problems["database"] = type(e).__name__
+        problems["database"] = "unavailable"
     try:
         from app.core.redis_client import get_redis
         await _a.wait_for(get_redis().ping(), timeout=2)
     except Exception as e:  # noqa: BLE001
-        problems["redis"] = type(e).__name__
+        problems["redis"] = "unavailable"
     if problems:
         # Public endpoint: say only THAT it is unhealthy. The details go to the logs, not to whoever is asking.
         import logging as _l

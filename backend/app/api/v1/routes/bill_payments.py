@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 # Don't hit Monnify's requery endpoint for a request created seconds ago —
 # the original vend call is usually still in flight.
 REQUERY_AFTER_SECONDS = 5
+POLL_CHECK_GAP_SECONDS = 15
 
 
 @router.get("/health")
@@ -72,6 +73,7 @@ class BillsConfigPatch(BaseModel):
     min_airtime_naira: int | None = Field(None, ge=10, le=1_000_000)
     max_airtime_naira: int | None = Field(None, ge=10, le=1_000_000)
     notice: str | None = Field(None, max_length=300)
+    strict_network_check: bool | None = None
 
 
 class ValidatePhoneRequest(BaseModel):
@@ -119,9 +121,14 @@ async def validate_phone(body: ValidatePhoneRequest, user: CustomerOrOfficer, db
                 "message": "That is not a valid Nigerian mobile number."}
     detected = bill_config.detect_network(phone)
     chosen = body.network if body.network in bill_config.NETWORKS else None
+    warning = None
     if chosen and detected and chosen != detected:
-        return {"valid": False, "phone": phone, "network": detected, "verified": False,
-                "message": f"This number looks like a {detected} line, not {chosen}."}
+        # Number portability means a prefix is only a hint: a ported number is a perfectly good number. Warn, never block,
+        # unless the director switched on strict_network_check.
+        message = f"This number usually belongs to {detected}, not {chosen}. If it was ported to {chosen}, you can continue."
+        if (await bill_config.get_bills_config(db)).get("strict_network_check"):
+            return {"valid": False, "phone": phone, "network": detected, "verified": False, "message": message, "warning": None}
+        warning = message
     net = chosen or detected
     verified = False
     message = None
@@ -135,9 +142,8 @@ async def validate_phone(body: ValidatePhoneRequest, user: CustomerOrOfficer, db
             except MonnifyBillsError as e:
                 # Monnify MSISDN validation is best-effort. If the biller/customer validation is not supported
                 # by Monnify (e.g. 'Biller not found' or outage), never block the customer.
-                logger.info("[bills] phone check skipped for %s: %s", net, e.raw)
-                message = "Number check skipped"
-    return {"valid": True, "phone": phone, "network": net, "verified": verified, "message": message}
+                logger.info("[bills] phone check skipped for %s: %s", net, e.raw)   # staff-only detail; the customer sees nothing
+    return {"valid": True, "phone": phone, "network": net, "verified": verified, "message": warning, "warning": warning}
 
 
 @router.get("/billers", response_model=list[BillerItem])
@@ -275,8 +281,14 @@ async def admin_get_phantom_airtime(user: DirectorOnly, db: AsyncSession = Depen
 
 
 @router.post("/admin/vtu/refund-phantom-airtime")
-async def admin_refund_phantom_airtime(user: DirectorOnly, db: AsyncSession = Depends(get_db)):
-    """Refund customer wallets for phantom VTU airtime purchases (empty supplier reference) that never delivered."""
+async def admin_refund_phantom_airtime(
+    user: DirectorOnly, confirm: bool = Query(False, description="Nothing is refunded unless this is true"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Refund customer wallets for COMPLETED VTU airtime with no supplier reference (never delivered).
+    Safe by default: without confirm=true it only lists what WOULD be refunded. PENDING rows are never touched here (the
+    resolver settles them with the supplier's real answer) and rows younger than an hour are left alone."""
+    from datetime import timedelta
     from app.services.bill_payment_service import _refund
     stmt = (
         select(BillPaymentRequest)
@@ -285,7 +297,8 @@ async def admin_refund_phantom_airtime(user: DirectorOnly, db: AsyncSession = De
             and_(
                 Biller.category == BillerCategory.AIRTIME,
                 (BillPaymentRequest.provider == "vtu") | (BillPaymentRequest.failed_over_from.isnot(None)),
-                BillPaymentRequest.status.in_([BillPaymentStatus.COMPLETED, BillPaymentStatus.PENDING]),
+                BillPaymentRequest.status == BillPaymentStatus.COMPLETED,
+                BillPaymentRequest.created_at < datetime.now(timezone.utc) - timedelta(hours=1),
                 (
                     BillPaymentRequest.provider_reference.is_(None)
                     | (BillPaymentRequest.provider_reference == "")
@@ -299,6 +312,10 @@ async def admin_refund_phantom_airtime(user: DirectorOnly, db: AsyncSession = De
     refunded_count = 0
     total_refunded_kobo = 0
     refunded_ids = []
+    if not confirm:
+        return {"dry_run": True, "would_refund_count": len(rows),
+                "would_refund_naira": sum(r.amount_kobo for r in rows) / 100, "ids": [str(r.id) for r in rows],
+                "note": "Call again with confirm=true to refund these."}
 
     for req in rows:
         reason = "Airtime was not delivered by VTU supplier (wrong API route) — wallet refunded"
@@ -311,7 +328,9 @@ async def admin_refund_phantom_airtime(user: DirectorOnly, db: AsyncSession = De
         req.failure_reason = reason
 
     await db.commit()
+    logger.warning("[bills] director %s refunded %s phantom airtime payments", user.id, refunded_count)
     return {
+        "dry_run": False,
         "refunded_count": refunded_count,
         "total_amount_naira": total_refunded_kobo / 100,
         "refunded_ids": refunded_ids,
@@ -410,6 +429,7 @@ async def pay(
             validation_reference=body.validation_reference,
             initiated_by=InitiatedBy.OFFICER if is_officer else InitiatedBy.CUSTOMER,
             officer_id=user.id if is_officer else None,
+            idempotency_key=body.idempotency_key,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -435,13 +455,18 @@ async def get_request(request_id: uuid.UUID, user: CustomerOrOfficer, db: AsyncS
     # already works).
     if user.role == "customer" and request.customer_id != user.id:
         raise HTTPException(status_code=403, detail="Not your request")
+    if user.role == "officer":
+        from app.core.access import require_officer_zone_for
+        await require_officer_zone_for(db, user, request.customer_id)   # an officer sees only their own zone's customers
 
     # A request still PENDING (provider was slow / said "in progress") is
     # settled here as the app polls it: Monnify is asked for the real status
     # and the request is completed, or refunded if it truly failed.
     if request.status == BillPaymentStatus.PENDING:
         age = (datetime.now(timezone.utc) - request.created_at).total_seconds()
-        if age >= REQUERY_AFTER_SECONDS:
+        # Throttled: the app polls every few seconds, and each supplier check is a real call. Check at most once per interval.
+        since_check = (datetime.now(timezone.utc) - request.last_checked_at).total_seconds() if request.last_checked_at else 1e9
+        if age >= REQUERY_AFTER_SECONDS and since_check >= POLL_CHECK_GAP_SECONDS:
             try:
                 resolved = await bill_payment_service.resolve_pending_bill(db, request.id)
                 if resolved is not None:
@@ -477,5 +502,7 @@ async def _to_item(db: AsyncSession, request: BillPaymentRequest) -> BillPayment
         token=request.token, units=request.units, customer_address=request.customer_address,
         amount_charged_kobo=request.amount_charged_kobo,
         monnify_transaction_reference=request.monnify_transaction_reference,
+        provider_reference=request.provider_reference if request.status == BillPaymentStatus.COMPLETED else None,
+        needs_review=request.needs_review_at is not None and request.status == BillPaymentStatus.PENDING,
         created_at=request.created_at, completed_at=request.completed_at,
     )
