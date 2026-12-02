@@ -94,6 +94,20 @@ async def can_create(db: AsyncSession, rules: Rules, user) -> None:
             raise GroupError("The pilot already has the most groups it allows", 409, "pilot_full")
 
 
+async def has_access(db: AsyncSession, rules: Rules, user) -> bool:
+    """Whether this person is shown MonieKing Groups (the dashboard banner and the entry screen).
+    Switched off: nobody. Pilot on: only pilot testers, plus anyone already in a group (so an invited member never loses sight of their group).
+    Pilot off (live for everyone): every customer."""
+    if not rules.get("groups_enabled"):
+        return False
+    if not rules.get("pilot_only"):
+        return True
+    if await db.get(MgPilotUser, user.id) is not None:
+        return True
+    n = (await db.execute(select(func.count()).select_from(MgMember).where(MgMember.user_id == user.id, MgMember.status.in_(("active", "suspended"))))).scalar_one()
+    return int(n) > 0
+
+
 async def _new_group_no(db: AsyncSession) -> str:
     for _ in range(20):
         no = f"MG-{secrets.randbelow(900000) + 100000}"

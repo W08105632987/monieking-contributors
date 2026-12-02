@@ -52,7 +52,8 @@ Other defaults are the agreed pilot values: 50 members, ₦2,000,000 group balan
 1. Run `python run_migration_078.py` (new tables only, additive, safe to re-run). **Before** deploying the code.
 2. Deploy backend and web. Celery beat picks up `groups-daily-run` (06:00 Nigeria time).
 3. As a director: `POST /groups-admin/staff-roles` to give people `finance_officer`, `finance_supervisor`, `accountant`, `risk_officer` (directors or admins only).
-4. Add the pilot customers: `POST /groups-admin/pilot-users`. Pilot mode (`pilot_only`) is on, capped at 10 groups.
+4. Add the pilot customers: Director > More > Groups desk > **Pilot** tab (or `POST /groups-admin/pilot-users`). Pilot mode (`pilot_only`) is on, capped at 10 groups.
+   While it is on, ONLY pilot testers (and anyone already in a group) see the Groups banner on the dashboard. Turning `pilot_only` off at go-live shows it to every customer.
 5. Run the whole flow in test mode first (the Groups desk screen at `/director/groups`). When satisfied, a director sets `live_funds` to on (reason is recorded). Test groups stay test groups.
 6. Confirm the real transfer routine: finance records Monnify → bank moves (`Money` tab), a different person confirms, and compares the real bank balance daily.
 
