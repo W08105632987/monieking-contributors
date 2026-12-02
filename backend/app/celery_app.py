@@ -24,7 +24,7 @@ celery_app = Celery(
     "monieking",
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
-    include=["app.tasks.pricing", "app.tasks.health_monitor", "app.tasks.verification_purge", "app.tasks.job_expiry", "app.tasks.provider_poll", "app.tasks.food_conversion", "app.tasks.bill_resolver", "app.tasks.vtu_sync", "app.tasks.funds_watch", "app.tasks.log_retention"],
+    include=["app.tasks.pricing", "app.tasks.health_monitor", "app.tasks.verification_purge", "app.tasks.job_expiry", "app.tasks.provider_poll", "app.tasks.food_conversion", "app.tasks.bill_resolver", "app.tasks.vtu_sync", "app.tasks.funds_watch", "app.tasks.log_retention", "app.tasks.bill_recon", "app.tasks.supplier_probe", "app.tasks.groups_daily"],
 )
 
 celery_app.conf.update(
@@ -62,6 +62,11 @@ celery_app.conf.beat_schedule = {
         # Hourly: wipes stored NIN/BVN results past their retention window.
         "schedule": crontab(minute=7),
     },
+    "groups-daily-run": {
+        "task": "app.tasks.groups_daily.run_daily",
+        # 06:00 Nigeria time (05:00 UTC) every day: new amounts due, overdue status, reminders, automatic payments, expired subscriptions.
+        "schedule": crontab(hour=5, minute=0),
+    },
     "expire-unclaimed-manual-jobs": {
         "task": "app.tasks.job_expiry.expire_unclaimed_jobs",
         # Every 30 minutes: fail + refund manual jobs nobody claimed within the director-set days.
@@ -81,6 +86,21 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.bill_resolver.sweep_pending_bills",
         # Every 2 minutes: finishes bills the app is no longer watching and picks up delayed electricity tokens.
         "schedule": crontab(minute="*/2"),
+    },
+    "probe-vtu-supplier": {
+        "task": "app.tasks.supplier_probe.probe_vtu",
+        # Every minute, read-only: a broken supplier is paused before customers can pile up behind it.
+        "schedule": 60.0,
+    },
+    "reconcile-bills-quick": {
+        "task": "app.tasks.bill_recon.reconcile_recent",
+        # Every 3 hours: a failed vend that Monnify did not reverse is caught the same day, not at month end.
+        "schedule": crontab(minute=10, hour="*/3"),
+    },
+    "reconcile-bills-daily": {
+        "task": "app.tasks.bill_recon.reconcile_and_record",
+        # 23:30 UTC = 00:30 in Lagos: kept in the reconciliation history.
+        "schedule": crontab(hour=23, minute=30),
     },
     "auto-close-company-day": {
         "task": "app.tasks.funds_watch.auto_close_day",

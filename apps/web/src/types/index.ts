@@ -604,6 +604,10 @@ export interface BillPaymentRequest {
   customer_address?: string | null
   amount_charged_kobo: number | null
   monnify_transaction_reference: string | null
+  /** The supplier's own reference: what to quote if a payment ever needs querying. */
+  provider_reference?: string | null
+  /** True once a payment has been pending long enough that the team is checking it. */
+  needs_review?: boolean
   created_at: string
   completed_at: string | null
 }

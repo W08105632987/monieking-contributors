@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -49,8 +50,11 @@ _CUSTOMER = re.compile(r"invalid (phone|number|mobile|network|plan|amount)|not a
 
 
 class VtuError(Exception):
-    def __init__(self, message: str, *, code: str = "", status: int = 0, ambiguous: bool = False, kind: str = "provider", raw: str = ""):
+    def __init__(self, message: str, *, code: str = "", status: int = 0, ambiguous: bool = False, kind: str = "provider", raw: str = "",
+                 infra: bool = False, fatal: bool = False):
         super().__init__(message)
+        self.infra = infra              # THEIR platform is unwell (unreadable reply, 5xx, timeout, database error), as opposed to a refusal of our request
+        self.fatal = fatal              # ... and it is a hard crash (PHP fatal error, crashed table): trip the breaker at once
         self.message = message          # customer-safe
         self.code = code
         self.status = status
@@ -104,30 +108,42 @@ def _is_pending(body: dict) -> bool:
     return str(body.get("status") or "").lower() in ("pending", "processing", "queued", "submitted")
 
 
+# Their documentation and their own app disagree on field names, so accept every spelling seen or plausible.
+_REFERENCE_KEYS = ("reference", "transaction_id", "transid", "id", "order_id", "ident", "trx_ref", "trxref", "trx_id", "txn_id",
+                   "reference_id", "transaction_ref", "transaction_reference", "tran_ref", "trans_id", "request_id", "requestId", "ref")
+
+
+def _reference_from(body: dict, data: dict):
+    for source in (body, data):
+        for key in _REFERENCE_KEYS:
+            value = source.get(key)
+            if value is not None and value != "" and not isinstance(value, (dict, list)):
+                return value
+    return None
+
+
 def normalize(body: dict) -> dict:
     """Their reply -> the dict shape the bills service already understands (vendStatus / transactionReference / responseMessage)."""
     body = body if isinstance(body, dict) else {}
     data = body.get("data") if isinstance(body.get("data"), dict) else {}
-    ref = (
-        body.get("reference")
-        or body.get("transaction_id")
-        or body.get("transid")
-        or body.get("id")
-        or body.get("order_id")
-        or body.get("ident")
-        or data.get("reference")
-        or data.get("transaction_id")
-        or data.get("transid")
-        or data.get("id")
-        or data.get("order_id")
-        or data.get("ident")
-    )
+    ref = _reference_from(body, data)
     mapped = "SUCCESS" if _is_success(body) else "PROCESSING" if _is_pending(body) else "FAILED"
     return {"vendStatus": mapped, "transactionReference": ref, "responseMessage": body.get("message"),
             "walletBalance": body.get("wallet_balance") or data.get("wallet_balance")}
 
 
+# Text that only appears when THEIR server or database is broken (a PHP error page, a crashed MySQL table). A reply like this can arrive with
+# HTTP 200, which is exactly how a crashed `transactions` table looked in the incident of 30 Nov 2026.
+_PLATFORM_FAULT = re.compile(r"fatal error|marked as crashed|should be repaired|sqlstate|mysqli?_|mysql server has gone away|call to undefined|stack trace|parse error|<b>warning</b>|<b>notice</b>|<html|<!doctype", re.I)
+
+
+def looks_like_platform_fault(text: str) -> bool:
+    return bool(text and _PLATFORM_FAULT.search(text))
+
+
 def classify_failure(http_status: int, message: str, *, purchase: bool) -> VtuError:
+    if looks_like_platform_fault(message):
+        return VtuError(CUSTOMER_FACING, status=http_status, ambiguous=purchase, raw=f"HTTP {http_status}: platform fault: {message[:160]}", infra=True, fatal=True)
     raw = f"HTTP {http_status}: {message[:200]}"
     if _CUSTOMER.search(message):
         return VtuError("Please check the phone number and try again.", status=http_status, kind="customer", raw=raw)
@@ -138,8 +154,13 @@ def classify_failure(http_status: int, message: str, *, purchase: bool) -> VtuEr
 
 
 class GykProvider:
+    HISTORY_PAGE_SIZE = 100       # rows per history request
+    HISTORY_PAGES = 4             # at most this many pages are read per lookup
+
     def __init__(self, *, transport: httpx.AsyncBaseTransport | None = None):
         self._transport = transport
+        self.last_fault: VtuError | None = None          # the most recent infrastructure fault seen while reading history (None = last read was fine)
+        self._history_cache: dict[str, tuple[float, list[dict]]] = {}
 
     @property
     def configured(self) -> bool:
@@ -158,15 +179,18 @@ class GykProvider:
             async with self._client() as client:
                 resp = await client.request(method, f"{settings.GYK_BASE_URL.rstrip('/')}{path}", json=payload if method != "GET" else None, headers=headers)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as e:
-            raise VtuError(CUSTOMER_FACING, code="connect_failed", raw=f"{type(e).__name__}: {e}")      # never reached them: definite
+            raise VtuError(CUSTOMER_FACING, code="connect_failed", raw=f"{type(e).__name__}: {e}", infra=True)      # never reached them: definite
         except httpx.HTTPError as e:
-            raise VtuError(CUSTOMER_FACING, code="network", ambiguous=purchase, raw=f"{type(e).__name__}: {e}")   # may have been received
+            raise VtuError(CUSTOMER_FACING, code="network", ambiguous=purchase, raw=f"{type(e).__name__}: {e}", infra=True)   # may have been received
         try:
             body = resp.json()
         except ValueError:
             body = {}
         if resp.status_code >= 500 or (resp.status_code == 200 and not body):
-            raise VtuError(CUSTOMER_FACING, status=resp.status_code, ambiguous=purchase, raw=f"HTTP {resp.status_code}: unreadable reply")
+            # An unreadable reply (HTML, a PHP error page, an empty body) means THEIR platform is unwell. A PHP/MySQL error is a hard crash.
+            hard = looks_like_platform_fault(resp.text[:2000]) if resp.status_code == 200 else False
+            raise VtuError(CUSTOMER_FACING, status=resp.status_code, ambiguous=purchase, infra=True, fatal=hard,
+                           raw=f"HTTP {resp.status_code}: {'platform fault: ' if hard else ''}unreadable reply: {resp.text[:120].strip()!r}")
         if resp.status_code >= 400:
             raise classify_failure(resp.status_code, str((body or {}).get("message") or (body or {}).get("error") or ""), purchase=purchase)
         return body if isinstance(body, dict) else {}
@@ -215,12 +239,12 @@ class GykProvider:
     def _outcome(body: dict) -> dict:
         result = normalize(body)
         if result["vendStatus"] == "SUCCESS" and not result.get("transactionReference"):
-            # A real successful purchase ALWAYS returns a reference/transaction_id.
-            # A "success" with no reference means the endpoint didn't actually process
-            # anything (e.g. wrong API path returning a generic 200 OK).
-            logger.warning("[gyk] purchase returned 'success' but no reference — treating as FAILED: %s", body)
-            result["vendStatus"] = "FAILED"
-            result["_error"] = classify_failure(200, "No transaction reference in response — purchase was not processed", purchase=False)
+            # The supplier said "success" but we could not read a reference from the reply. That is NOT proof that nothing was
+            # bought: it may simply be a field name we do not know. Refunding or trying another supplier here could deliver the
+            # purchase twice, so we hold the money and let the wallet-history match (or a human) decide.
+            logger.warning("[gyk] purchase returned 'success' but no readable reference: holding it as PROCESSING. Reply keys=%s",
+                           sorted(body.keys()) if isinstance(body, dict) else type(body).__name__)
+            result["vendStatus"] = "PROCESSING"
             return result
         if result["vendStatus"] == "FAILED":
             # A 200 reply that says "error" is classified exactly like an error status, so failover/refund sees the right thing.
@@ -242,21 +266,62 @@ class GykProvider:
         return self._outcome(body)
 
     # ── Reconciliation: find a purchase we are unsure about in the wallet history ─
-    async def find_purchase(self, *, phone: str, since: datetime, exclude_references: set[str] | None = None) -> dict | None:
-        """-> a normalized outcome if EXACTLY ONE history row matches; {"vendStatus": "NOT_FOUND"} if the history is readable and has none;
-        None if we cannot tell (history unreadable, or several look-alike rows)."""
-        try:
-            body = await self._post(settings.GYK_HISTORY_PATH, {
-                "action": "transactions", "page": 1, "limit": 30,
-                "from_date": (since - timedelta(days=1)).date().isoformat(), "to_date": (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()})
-        except VtuError:
-            return None
-        if not _is_success(body):
-            return None       # e.g. HTTP 200 + {"status":"error","message":"Invalid user"}: the call was REFUSED, which says nothing about our purchase
+    async def find_purchase(self, *, phone: str, since: datetime, exclude_references: set[str] | None = None,
+                            reference: str | None = None, amount_naira: float | None = None, cache_seconds: float = 0) -> dict | None:
+        """-> a normalized outcome for our purchase; {"vendStatus": "NOT_FOUND"} if the history is readable and has no row for it;
+        None if we cannot tell (history unreadable, or several look-alike rows).
+
+        Matching, strongest first:
+          1. a row carrying the supplier reference we already stored for this purchase;
+          2. rows for this phone near the time we sent it. When several qualify, the one whose amount equals what we vended wins
+             (the history amount may be the supplier's price rather than the face value, so a differing amount never REJECTS a
+             single candidate, it only separates look-alikes).
+        Reads up to HISTORY_PAGES pages so a busy supplier account cannot push our purchase off the first page."""
+        from_date = (since - timedelta(days=1)).date().isoformat()
+        rows: list[dict] = []
+        cached = self._history_cache.get(from_date) if cache_seconds > 0 else None
+        if cached and time.monotonic() - cached[0] < cache_seconds:
+            rows = cached[1]      # a sweep settling many purchases reads their history ONCE, not once per purchase
+        else:
+            for page in range(1, self.HISTORY_PAGES + 1):
+                try:
+                    body = await self._post(settings.GYK_HISTORY_PATH, {
+                        "action": "transactions", "page": page, "limit": self.HISTORY_PAGE_SIZE,
+                        "from_date": from_date, "to_date": (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()})
+                except VtuError as e:
+                    self.last_fault = e if e.infra else None
+                    return None
+                if not _is_success(body):
+                    # e.g. HTTP 200 + {"status":"error","message":"Invalid user"}: REFUSED, which says nothing about our purchase.
+                    # A database error reported inside a JSON reply is a platform fault, though.
+                    msg = str(body.get("message") or "")
+                    self.last_fault = VtuError(CUSTOMER_FACING, raw=f"history: {msg[:160]}", infra=True, fatal=True) if looks_like_platform_fault(msg) else None
+                    return None
+                batch = [r for r in (body.get("data") or []) if isinstance(r, dict)]
+                rows.extend(batch)
+                if len(batch) < self.HISTORY_PAGE_SIZE:
+                    break
+                oldest = min((self._parse_time(r.get("date_time") or r.get("created_at") or "") for r in batch if self._parse_time(r.get("date_time") or r.get("created_at") or "")), default=None)
+                if oldest is not None and oldest < since - timedelta(seconds=120):
+                    break             # we have paged back past the moment we sent it
+            self.last_fault = None
+            if cache_seconds > 0:
+                self._history_cache = {from_date: (time.monotonic(), rows)}
+
+        def outcome(row: dict) -> dict:
+            status = str(row.get("status") or "").lower()
+            mapped = "SUCCESS" if status in ("success", "successful", "completed") else "PROCESSING" if status in ("pending", "processing") else "FAILED"
+            return {"vendStatus": mapped, "transactionReference": row.get("reference") or row.get("transaction_id"), "responseMessage": row.get("description")}
+
+        if reference:
+            for row in rows:
+                if str(row.get("reference") or row.get("transaction_id") or "") == str(reference):
+                    return outcome(row)
+
         want = _digits(phone)
         hits = []
-        for row in body.get("data") or []:
-            if not isinstance(row, dict) or _digits(str(row.get("mobile_number") or row.get("phone") or "")) != want:
+        for row in rows:
+            if _digits(str(row.get("mobile_number") or row.get("phone") or "")) != want:
                 continue
             ref = row.get("reference") or row.get("transaction_id")
             if exclude_references and ref and str(ref) in exclude_references:
@@ -264,17 +329,24 @@ class GykProvider:
             when = self._parse_time(row.get("date_time") or row.get("created_at") or "")
             if when is None or when < since - timedelta(seconds=120):
                 continue
-            diff = abs((when - since).total_seconds()) if when else 999999.0
-            hits.append((row, diff))
+            hits.append((row, abs((when - since).total_seconds())))
         if not hits:
             return {"vendStatus": "NOT_FOUND"}        # history was readable and has nothing for this phone since `since`
         hits.sort(key=lambda x: x[1])
+        if len(hits) > 1 and amount_naira is not None:
+            def same_amount(row: dict) -> bool:
+                try:
+                    return abs(float(str(row.get("amount")).replace(",", "")) - float(amount_naira)) < 0.5
+                except (TypeError, ValueError):
+                    return False
+            matching = [h for h in hits if same_amount(h[0])]
+            if len(matching) == 1:
+                return outcome(matching[0][0])
+            if matching:
+                hits = matching
         if len(hits) > 1 and hits[0][1] > 60:
             return None                               # multiple unclaimed rows and none close in time: cannot tell
-        row = hits[0][0]
-        status = str(row.get("status") or "").lower()
-        mapped = "SUCCESS" if status in ("success", "successful", "completed") else "PROCESSING" if status in ("pending", "processing") else "FAILED"
-        return {"vendStatus": mapped, "transactionReference": row.get("reference") or row.get("transaction_id"), "responseMessage": row.get("description")}
+        return outcome(hits[0][0])
 
     @staticmethod
     def _parse_time(text: str) -> datetime | None:
@@ -296,6 +368,34 @@ class GykProvider:
             return float(_find(body, "wallet_balance"))
         except (TypeError, ValueError):
             return None
+
+    async def probe(self) -> dict:
+        """A READ-ONLY health check of everything we depend on to sell AND to verify a sale: the account/balance call and the
+        transaction-history call (the one that crashed). Never buys anything.
+        -> {"ok", "fatal", "balance_naira", "why"}. ok requires BOTH to answer in a readable, successful shape."""
+        out = {"ok": False, "fatal": False, "balance_naira": None, "why": ""}
+        try:
+            body = await self._post(settings.GYK_USER_PATH, {})
+            if not _is_success(body):
+                out["why"] = f"account call refused: {str(body.get('message'))[:120]}"
+                out["fatal"] = looks_like_platform_fault(str(body.get("message") or ""))
+                return out
+            try:
+                out["balance_naira"] = float(_find(body, "wallet_balance"))
+            except (TypeError, ValueError):
+                pass
+            hist = await self._post(settings.GYK_HISTORY_PATH, {"action": "transactions", "page": 1, "limit": 1,
+                                                                "from_date": (datetime.now(timezone.utc) - timedelta(days=1)).date().isoformat(),
+                                                                "to_date": (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()})
+            if not _is_success(hist) or not isinstance(hist.get("data", []), (list, dict)):
+                out["why"] = f"history call refused: {str(hist.get('message'))[:120]}"
+                out["fatal"] = looks_like_platform_fault(str(hist.get("message") or ""))
+                return out
+        except VtuError as e:
+            out.update(why=e.raw[:200], fatal=e.fatal)
+            return out
+        out["ok"] = True
+        return out
 
     async def get_transaction(self, key: str) -> dict:
         """There is no lookup by our reference. Callers use find_purchase(); this exists so a stray call fails loudly, not silently."""

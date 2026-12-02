@@ -18,6 +18,7 @@ from app.models.notification import NotificationType
 from app.integrations.monnify import get_payment_provider
 from app.services.wallet_service import credit_wallet, debit_wallet
 from app.services.notification_service import send_notification
+from app.services import wallet_events
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 from app.models.funding_fee import FundingRecord
@@ -52,6 +53,7 @@ PAYMENT_EVENT_TYPE = "SUCCESSFUL_TRANSACTION"
 PAID_STATUSES = ("PAID", "COMPLETE", "COMPLETED", "SUCCESS", "SUCCESSFUL")
 
 
+@router.post("/monnify/wallet", status_code=status.HTTP_200_OK)   # same checks; register this URL for wallet activity / low balance events
 @router.post("/monnify/payment", status_code=status.HTTP_200_OK)
 @router.post("/monnify/payment/", status_code=status.HTTP_200_OK)
 async def monnify_payment_webhook(
@@ -102,6 +104,10 @@ async def monnify_payment_webhook(
 
     # ── Step 2: Only completed payments ───────────────────────────
     event_type = str(payload.get("eventType") or "").strip().upper()
+    if event_type in wallet_events.WALLET_EVENT_TYPES:
+        # Wallet activity / low balance (the Bills Operations Center's ledger). Never moves money.
+        await wallet_events.handle_webhook(db, payload)
+        return {"message": f"Event acknowledged — {event_type} recorded"}
     if event_type and event_type != PAYMENT_EVENT_TYPE:
         return {"message": f"Event acknowledged — '{event_type}' is not a payment completion"}
 

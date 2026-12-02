@@ -19,6 +19,7 @@ import { formatNaira, formatDate, copyToClipboard } from '@/lib/utils'
 import { SetupChecklist } from '@/components/setup/SetupChecklist'
 import { BrandBlobLogo } from '@/components/brand/BrandBlobLogo'
 import { CoopDashboardCard } from '@/features/coop/DashboardCard'
+import { GroupsDashboardCard } from '@/features/groups/DashboardCard'
 
 const fadeUp: Variants = {
   hidden: { opacity: 0, y: 16 },
@@ -166,6 +167,7 @@ export default function DashboardPage() {
 
         {/* ── Promo banners ── */}
         <CoopDashboardCard />
+        <GroupsDashboardCard />
 
         <PromoBannerCarousel />
 

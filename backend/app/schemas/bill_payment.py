@@ -58,6 +58,7 @@ class PayBillRequest(BaseModel):
     quantity: int = Field(1, ge=1, le=50)   # education PIN bulk purchases
     validation_reference: str | None = None   # required when the biller's requires_validation is true
     pin: str | None = None   # the payer's 4-digit payment PIN
+    idempotency_key: str | None = Field(None, max_length=80)   # one per purchase intent; a retry with the same key never debits twice
 
 
 class BillPaymentRequestItem(BaseModel):
@@ -79,6 +80,8 @@ class BillPaymentRequestItem(BaseModel):
     customer_address: str | None = None
     amount_charged_kobo: int | None = None
     monnify_transaction_reference: str | None = None
+    provider_reference: str | None = None      # the supplier's own reference: what the customer quotes if they ever need to query it
+    needs_review: bool = False
     created_at: datetime
     completed_at: datetime | None = None
 

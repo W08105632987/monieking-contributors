@@ -22,7 +22,7 @@ export function TopUpSheet({ open, onClose }: { open: boolean; onClose: () => vo
   const stepUp = st?.rules?.step_up_required && st.rules.step_up_required !== 'off'
   const { ask, sheet } = useAuthPrompt()
   const m = useCoopAction(async (k: number) => {
-    const auth = await ask(!!stepUp)
+    const auth = await ask(live || !!stepUp, 'pin')
     if (auth === null) throw new Error('Cancelled')
     return postIdem('/coop/contributions', { amount_kobo: k, ...(auth ? { auth } : {}) }, newKey())
   }, {

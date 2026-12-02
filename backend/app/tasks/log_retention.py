@@ -1,4 +1,4 @@
-"""Nightly prune of the two log tables that only grow (see app/core/log_retention.py for the safety rules).
+"""Nightly prune of the three log tables that only grow (see app/core/log_retention.py for the safety rules).
 
 Off switch:   LOG_RETENTION_ENABLED=false
 Test run:     LOG_RETENTION_DRY_RUN=true   (only counts what WOULD be removed and logs it; deletes nothing)
@@ -38,7 +38,8 @@ async def _run() -> dict:
     s = get_settings()
     if not s.LOG_RETENTION_ENABLED:
         return {"skipped": "LOG_RETENTION_ENABLED is false"}
-    configured = {"health_check_results": s.HEALTH_RETENTION_DAYS, "analytics_events": s.ANALYTICS_RETENTION_DAYS}
+    configured = {"health_check_results": s.HEALTH_RETENTION_DAYS, "analytics_events": s.ANALYTICS_RETENTION_DAYS,
+                  "supplier_balance_log": s.SUPPLIER_BALANCE_LOG_RETENTION_DAYS}
     out: dict = {"dry_run": bool(s.LOG_RETENTION_DRY_RUN)}
     for t in R.TARGETS:
         days = R.clamp_days(configured[t.table], t.default_days, t.min_days)

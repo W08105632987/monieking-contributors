@@ -151,7 +151,8 @@ async def pay_dividend(db: AsyncSession, rules: Rules, user: User, run_id) -> Co
         l.paid_at = now
         paid += l.total_kobo
         await notify(db, m.user_id, "Your dividend", f"Your {run.year} dividend of {naira(l.total_kobo)} has been " +
-                     ("added to your contribution balance." if run.payout_mode == "contribution" else "paid out."), "/coop/dividend")
+                     ("added to your contribution balance." if run.payout_mode == "contribution"
+                      else "paid into your MonieKing wallet." if rail.is_wallet_rail(rules) else "paid out."), "/coop/dividend")
     if paid:
         await ledger.post(db, rules, member_id=None, ledger="pool_distributed", entry_type="dividend_distributed", delta=-paid,
                           reference=f"divpool:{run.id}", actor=user.id, note=f"{run.year} dividend paid", year=run.year)

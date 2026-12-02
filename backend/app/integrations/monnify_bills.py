@@ -19,6 +19,7 @@ All endpoints live under /api/v1/vas/bills-payment (BILLS_PREFIX below).
 The earlier /api/v1/billers/... paths do not exist on Monnify and returned
 404 "Not Found" for every call.
 """
+import re
 import logging
 from typing import Optional
 from urllib.parse import quote
@@ -184,11 +185,15 @@ class MonnifyBillsProvider:
                 or body.get("error_description") or f"HTTP {resp.status_code}, no message field — raw body: {body}"
             )
             logger.warning("[monnify-bills] %s %s -> %s: %s", method, path, resp.status_code, body)
+            # Monnify confirmed (Nov 2026): a repeated vendReference is REJECTED as a duplicate, never replayed. A duplicate
+            # rejection therefore means an EARLIER vend with this reference reached them and may have been delivered, so it is
+            # ambiguous (hold the money and requery), never a plain failure that would refund a delivered purchase.
+            duplicate = bool(re.search(r"duplicate|already (been )?(processed|exist|used)|reference.{0,20}(exist|used|taken)", str(message), re.I))
             raise MonnifyBillsError(
                 message,
                 retriable=resp.status_code >= 500 or resp.status_code == 429,
                 # A 5xx on a POST may have been processed before it fell over.
-                ambiguous=resp.status_code >= 500,
+                ambiguous=resp.status_code >= 500 or (duplicate and "vend" in path),
             )
         return body["responseBody"] if "responseBody" in body else body
 

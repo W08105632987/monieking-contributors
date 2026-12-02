@@ -20,7 +20,7 @@ export default function JoinPage() {
   const [done, setDone] = useState<any>(null)
   const { ask, sheet } = useAuthPrompt()
   const join = useCoopAction(async (v: { amount_kobo: number; nin_bypass: boolean }) => {
-    const auth = await ask(!!r?.step_up_required && r.step_up_required !== 'off')
+    const auth = await ask(s?.test_mode === false || (!!r?.step_up_required && r.step_up_required !== 'off'), 'pin')
     if (auth === null) throw new Error('Cancelled')
     return postIdem('/coop/join', { ...v, ...(auth ? { auth } : {}) }, newKey())
   }, { onSuccess: (m) => { setDone(m); setStep(4) } })

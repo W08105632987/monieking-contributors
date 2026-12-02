@@ -102,7 +102,7 @@ export default function BillPaymentPage() {
 
   // What the customer's wallet pays: TV plans carry our price; electricity is the typed amount plus any markup.
   const markup = selectedBiller?.markup_percent ?? 0
-  const typedKobo = typeof amountNaira === 'number' ? amountNaira * 100 : 0
+  const typedKobo = typeof amountNaira === 'number' ? Math.round(amountNaira * 100) : 0
   const payAmountKobo = isCable ? (selectedBiller?.price_kobo ?? 0) : Math.round(typedKobo * (1 + markup / 100))
   const refLabel = isCable ? 'Smartcard / IUC number' : 'Meter number'
 
@@ -112,7 +112,7 @@ export default function BillPaymentPage() {
       {
         biller_id: selectedBiller.id,
         customer_reference: customerReference,
-        amount_kobo: isCable ? undefined : (amountNaira as number) * 100,   // a TV plan's price is resolved server-side
+        amount_kobo: isCable ? undefined : Math.round((amountNaira as number) * 100),   // a TV plan's price is resolved server-side
         validation_reference: validated?.validation_reference,
       },
       {

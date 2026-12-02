@@ -294,6 +294,7 @@ export default function BillsControlPage() {
         </button>
         <div>
           <h1 className="text-green-900 dark:text-white font-bold text-lg">Airtime, Data & Bills</h1>
+          <button onClick={() => nav('/director/bills-center')} className="mt-1 text-xs font-bold text-green-700 underline dark:text-night-200">Open the Bills center: stuck payments, reconciliation, search</button>
           <p className="text-[11px] text-green-600 dark:text-night-300">Changes apply to customers immediately</p>
         </div>
       </header>
