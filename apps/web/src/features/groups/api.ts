@@ -8,7 +8,7 @@ export const KEY = ['groups'] as const
 
 /* ───────── types (kobo everywhere, same as the server) ───────── */
 export interface GroupsConfig {
-  enabled: boolean; test_money_only: boolean; can_create: boolean; why_not: string | null
+  enabled: boolean; access?: boolean; pilot_only?: boolean; test_money_only: boolean; can_create: boolean; why_not: string | null
   withdrawal_fee_bps: number; contribution_fee_mode: 'none' | 'on_top' | 'inside'; contribution_fee_bps: number; contribution_fee_flat_kobo: number
   max_members: number; max_group_balance_kobo: number; grace_days_max: number; min_contribution_kobo: number; premium_annual_price_kobo: number
   rotation_enabled: boolean; refund_destination: 'bank' | 'wallet' | 'member_choice'; auto_pay_enabled: boolean; categories: string[]

@@ -18,8 +18,8 @@ import { SkeletonCard, Skeleton } from '@/components/ui/Skeleton'
 import { formatNaira, formatDate, copyToClipboard } from '@/lib/utils'
 import { SetupChecklist } from '@/components/setup/SetupChecklist'
 import { BrandBlobLogo } from '@/components/brand/BrandBlobLogo'
-import { CoopDashboardCard } from '@/features/coop/DashboardCard'
-import { GroupsDashboardCard } from '@/features/groups/DashboardCard'
+import { FeatureBanners } from '@/components/dashboard/FeatureBanners'
+import { Reveal } from '@/components/ui/Reveal'
 
 const fadeUp: Variants = {
   hidden: { opacity: 0, y: 16 },
@@ -166,8 +166,7 @@ export default function DashboardPage() {
         </motion.div>
 
         {/* ── Promo banners ── */}
-        <CoopDashboardCard />
-        <GroupsDashboardCard />
+        <FeatureBanners />
 
         <PromoBannerCarousel />
 
@@ -213,8 +212,8 @@ export default function DashboardPage() {
         )}
 
         {/* ── Completed cards ── */}
-        {completedCards.length > 0 && (
-          <motion.div custom={5} variants={fadeUp} initial="hidden" animate="show" className="mt-5">
+        <Reveal show={completedCards.length > 0}>
+          <div className="mt-5">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-green-900 dark:text-white font-bold text-base">Completed</h2>
               <button
@@ -253,12 +252,12 @@ export default function DashboardPage() {
                 </div>
               ))}
             </div>
-          </motion.div>
-        )}
+          </div>
+        </Reveal>
 
         {/* ── Identity Service Requests Widget (Shown only if customer has requests) ── */}
-        {manualRequests.length > 0 && (
-          <motion.div custom={6} variants={fadeUp} initial="hidden" animate="show" className="mt-5">
+        <Reveal show={manualRequests.length > 0}>
+          <div className="mt-5">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-1.5">
                 <FileText className="w-4 h-4 text-green-700 dark:text-brand-gold" />
@@ -308,8 +307,8 @@ export default function DashboardPage() {
                 </div>
               ))}
             </div>
-          </motion.div>
-        )}
+          </div>
+        </Reveal>
       </div>
     </div>
   )
