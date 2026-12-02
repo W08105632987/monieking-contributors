@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CircleHelp, Link2, Plus, UsersRound } from 'lucide-react'
+import { HelpCircle, Link2, Plus, UsersRound } from 'lucide-react'
 import { formatNaira } from '@/lib/utils'
 import { post, useGAction, useGQ, useGroupsConfig, STATUS, type MyGroup } from '../api'
 import { GroupsOnboarding, groupsIntroSeen } from '../Onboarding'
@@ -26,7 +26,7 @@ export default function GroupsHomePage() {
   const token = (() => { try { const u = new URL(link.trim()); return u.searchParams.get('token') || '' } catch { return link.trim() } })()
   return (
     <GroupsPage title="MonieKing Groups" subtitle="Save together, with clear records" back="/customer/dashboard"
-      right={<div className="flex items-center gap-2"><button onClick={() => setGuide(true)} aria-label="How Groups works" className="flex h-9 w-9 items-center justify-center rounded-full bg-green-100 text-green-700 dark:bg-night-600 dark:text-night-100"><CircleHelp className="h-5 w-5" /></button>{cfg?.can_create && <button onClick={() => setCreate(true)} className="flex h-9 items-center gap-1 rounded-full bg-green-700 px-3 text-xs font-extrabold text-white"><Plus className="h-4 w-4" />New</button>}</div>}>
+      right={<div className="flex items-center gap-2"><button onClick={() => setGuide(true)} aria-label="How Groups works" className="flex h-9 w-9 items-center justify-center rounded-full bg-green-100 text-green-700 dark:bg-night-600 dark:text-night-100"><HelpCircle className="h-5 w-5" /></button>{cfg?.can_create && <button onClick={() => setCreate(true)} className="flex h-9 items-center gap-1 rounded-full bg-green-700 px-3 text-xs font-extrabold text-white"><Plus className="h-4 w-4" />New</button>}</div>}>
       {guide && <GroupsOnboarding testMoney={cfg?.test_money_only ?? true} onClose={() => setGuide(false)} />}
       {!data ? <Skel h="h-40" /> : !data.groups.length ? (
         <Empty icon={<UsersRound className="h-7 w-7" />} title="No groups yet"
