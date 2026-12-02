@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.coop import insights, ledger, logic, ops, safety, service, settings_store, yearend
+from app.coop import insights, ledger, logic, ops, rail, safety, service, settings_store, yearend
 from app.coop.safety import AuthBody
 from app.coop.errors import CoopError
 from app.coop.models import CoopGuarantee, CoopLoan, CoopMember, CoopMemberBank, CoopWithdrawal
@@ -37,10 +37,15 @@ def _k(v: int) -> int:
 class JoinBody(BaseModel):
     amount_kobo: int = Field(gt=0)
     nin_bypass: bool = False
+    auth: Optional[AuthBody] = None
 
 
 class AmountBody(BaseModel):
     amount_kobo: int = Field(gt=0)
+
+
+class ContributeBody(AmountBody):
+    auth: Optional[AuthBody] = None
 
 
 class WithdrawBody(AmountBody):
@@ -119,6 +124,8 @@ async def status(user: CurrentUser, db: AsyncSession = Depends(get_db)):
 async def join(body: JoinBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
                idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     async def run():
+        # Money moves from the wallet into the cooperative, so a payment PIN is always needed once funds are live.
+        await safety.require_step_up(db, rules, user, body.auth, "member", force=rail.is_wallet_rail(rules), secret="pin")
         m = await service.join(db, rules, user, body.amount_kobo, body.nin_bypass)
         return await _summary(db, rules, m)
     return await safety.idempotent(db, user, idempotency_key, "join", run)
@@ -131,11 +138,13 @@ async def me(user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(g
 
 
 @router.post("/contributions")
-async def contribute(body: AmountBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
+async def contribute(body: ContributeBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
                      idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     m = await service.require_member(db, user)
 
     async def run():
+        # Adding funds is confirmed with the payment PIN (not the withdrawal password), always once funds are live.
+        await safety.require_step_up(db, rules, user, body.auth, "member", force=rail.is_wallet_rail(rules), secret="pin")
         await service.contribute(db, rules, m, body.amount_kobo, user.id)
         return await _summary(db, rules, m)
     return await safety.idempotent(db, user, idempotency_key, "contribute", run)

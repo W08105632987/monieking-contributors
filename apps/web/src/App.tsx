@@ -131,6 +131,7 @@ const DirectorZonal = lazy(() => import('@/pages/director/ZonalCustomersPage'))
 const DirectorSetPin = lazy(() => import('@/pages/director/SetPinPage'))
 const DirectorSeasonal = lazy(() => import('@/pages/director/SeasonalThemesPage'))
 const DirectorBillsControl = lazy(() => import('@/pages/director/BillsControlPage'))
+const DirectorBillsCenter = lazy(() => import('@/pages/director/BillsCenterPage'))
 const DirectorBillsPricing = lazy(() => import('@/pages/director/BillsPricingPage'))
 const ServiceHistoryPage        = lazy(() => import('@/pages/customer/ServiceHistoryPage'))
 const ServiceRequestFormPage    = lazy(() => import('@/pages/customer/ServiceRequestFormPage'))
@@ -171,6 +172,10 @@ const CoopConsentsPage    = lazy(() => import('@/features/coop/pages/AccountPage
 const CoopMyDividendsPage = lazy(() => import('@/features/coop/pages/AccountPages').then((m) => ({ default: m.MyDividendsPage })))
 const CoopStatementPage   = lazy(() => import('@/features/coop/pages/AccountPages').then((m) => ({ default: m.StatementPage })))
 const DirectorCoopPage    = lazy(() => import('@/features/coop/director/DirectorCoopPage'))
+const GroupsHomePage      = lazy(() => import('@/features/groups/pages/GroupsHomePage'))
+const GroupsJoinPage      = lazy(() => import('@/features/groups/pages/JoinGroupPage'))
+const GroupsGroupPage     = lazy(() => import('@/features/groups/pages/GroupPage'))
+const GroupsStaffPage     = lazy(() => import('@/features/groups/staff/StaffGroupsPage'))
 
 export default function App() {
   // Called for its effects (boot-time session check, router registration
@@ -343,6 +348,12 @@ export default function App() {
             <Route path="/customer/manual-services/requests/:requestId" element={<AuthGuard allowedRoles={['customer', 'officer', 'director']}><ManualServiceDetailPage /></AuthGuard>} />
             <Route path="/customer/manual-services/:serviceKey" element={<AuthGuard allowedRoles={['customer']}><PlayAppGate param="serviceKey"><ManualServicePage /></PlayAppGate></AuthGuard>} />
 
+            {/* ── MonieKing Groups ── (join before :id so the word 'join' is never read as a group) */}
+            <Route path="/groups"        element={<AuthGuard allowedRoles={['customer', 'officer', 'director', 'service_worker']}><GroupsHomePage /></AuthGuard>} />
+            <Route path="/groups/join"   element={<AuthGuard allowedRoles={['customer', 'officer', 'director', 'service_worker']}><GroupsJoinPage /></AuthGuard>} />
+            <Route path="/groups/:id"    element={<AuthGuard allowedRoles={['customer', 'officer', 'director', 'service_worker']}><GroupsGroupPage /></AuthGuard>} />
+            <Route path="/director/groups" element={<AuthGuard allowedRoles={['director', 'admin']}><GroupsStaffPage /></AuthGuard>} />
+
             {/* ── Cooperative (preview) ── */}
             <Route path="/coop"                 element={<AuthGuard allowedRoles={['customer']}><CoopHomePage /></AuthGuard>} />
             <Route path="/coop/join"            element={<AuthGuard allowedRoles={['customer']}><CoopJoinPage /></AuthGuard>} />
@@ -413,6 +424,7 @@ export default function App() {
             <Route path="/director/zonal-customers" element={<AuthGuard allowedRoles={['director']}><DirectorZonal /></AuthGuard>} />
             <Route path="/director/set-pin" element={<AuthGuard allowedRoles={['director']}><DirectorSetPin /></AuthGuard>} />
             <Route path="/director/seasonal" element={<AuthGuard allowedRoles={['director']}><DirectorSeasonal /></AuthGuard>} />
+            <Route path="/director/bills-center" element={<AuthGuard allowedRoles={['director']}><DirectorBillsCenter /></AuthGuard>} />
             <Route path="/director/bills-control" element={<AuthGuard allowedRoles={['director']}><DirectorBillsControl /></AuthGuard>} />
             <Route path="/director/bills-pricing" element={<AuthGuard allowedRoles={['director']}><DirectorBillsPricing /></AuthGuard>} />
             <Route path="/director/provider-services" element={<AuthGuard allowedRoles={['director']}><DirectorProviderServices /></AuthGuard>} />

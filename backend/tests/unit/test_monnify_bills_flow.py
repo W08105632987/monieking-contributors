@@ -11,6 +11,7 @@ import uuid
 from types import SimpleNamespace
 
 import httpx
+from app.core import bill_messages
 import pytest
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
@@ -282,6 +283,10 @@ class FakeDB:
         if "wallet_transactions" in text:
             ref_hit = bool(self.existing_refs)
             return SimpleNamespace(first=lambda: (1,) if ref_hit else None)
+        if "bill_payment_requests.idempotency_key =" in text:   # lookup by purchase key: no earlier purchase in these tests
+            return SimpleNamespace(scalar_one_or_none=lambda: None)
+        if text.startswith("SELECT bill_payment_requests.id \nFROM") and "created_at >" in text:   # the 60s duplicate guard
+            return SimpleNamespace(first=lambda: None)
         return SimpleNamespace(scalar_one_or_none=lambda: self.locked_request)
 
 
@@ -398,7 +403,7 @@ def test_the_debit_is_committed_before_monnify_is_called(monkeypatch):
 def test_definite_failure_refunds_and_marks_failed(monkeypatch):
     env = Env(monkeypatch, vend=MonnifyBillsError("Insufficient float", ambiguous=False))
     req = env.pay()
-    assert req.status == BillPaymentStatus.FAILED and "float" in req.failure_reason
+    assert req.status == BillPaymentStatus.FAILED and req.failure_reason == bill_messages.SERVICE_UNAVAILABLE
     assert len(env.debits) == 1 and len(env.credits) == 1
     assert env.credits[0]["amount_kobo"] == 500_00 and env.credits[0]["category"].value == "reversal"
     assert env.credits[0]["reference"].startswith("BILLREV-")

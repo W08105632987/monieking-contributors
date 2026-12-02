@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowLeft, BookOpen, Settings, Megaphone, Image, BarChart3, LineChart, Activity,
-  FileClock, Send, Power, Users, User, AlertTriangle, Fingerprint, UserCheck, Package, Wrench, HeartHandshake, MessageSquare, Smartphone, PartyPopper, Eraser, MapPinned, Coins, Calculator, BadgeDollarSign, BellRing,
+  FileClock, Send, Power, Users, User, AlertTriangle, Fingerprint, UserCheck, Package, Wrench, HeartHandshake, MessageSquare, Smartphone, PartyPopper, Eraser, MapPinned, Coins, Calculator, BadgeDollarSign, BellRing, ShieldCheck,
 } from 'lucide-react'
 
 const actions = [
@@ -13,13 +13,15 @@ const actions = [
   { label: 'Wallet funding fee', icon: Coins, href: '/director/funding-fees', color: 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300' },
   { label: 'Maintenance switch', icon: Power, href: '/director/maintenance', color: 'bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300' },
   { label: 'SMS centre', icon: MessageSquare, href: '/director/sms', color: 'bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-300' },
+  { label: 'Groups desk', icon: Users, href: '/director/groups', color: 'bg-green-100 dark:bg-night-600 text-green-700 dark:text-night-100' },
   { label: 'Cooperative', icon: HeartHandshake, href: '/director/coop', color: 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-300' },
   { label: 'Service Workers Command', icon: UserCheck, href: '/director/service-workers', color: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-300' },
   { label: 'Food Collection Oversight', icon: Package, href: '/director/food/oversight', color: 'bg-orange-50 dark:bg-orange-950/40 text-orange-600 dark:text-orange-300' },
   { label: 'Business Settings', icon: Settings,   href: '/director/settings',   color: 'bg-green-100 dark:bg-night-600 text-green-700 dark:text-night-100' },
   { label: 'Identity Services & Pricing', icon: Fingerprint, href: '/director/identity-services', color: 'bg-green-100 dark:bg-night-600 text-green-700 dark:text-night-100' },
   { label: 'NIN & BVN Verification', icon: Fingerprint, href: '/director/verification', color: 'bg-green-100 dark:bg-night-600 text-green-700 dark:text-night-100' },
-  { label: 'Airtime, Data & Bills', icon: Smartphone, href: '/director/bills-control', color: 'bg-green-100 dark:bg-night-600 text-green-700 dark:text-night-100' },
+  { label: 'Bills center', icon: ShieldCheck, href: '/director/bills-center', color: 'bg-green-100 dark:bg-night-600 text-green-700 dark:text-night-100' },
+  { label: 'Airtime, Data & Bills settings', icon: Smartphone, href: '/director/bills-control', color: 'bg-green-100 dark:bg-night-600 text-green-700 dark:text-night-100' },
   { label: 'Zonal customers', icon: MapPinned, href: '/director/zonal-customers', color: 'bg-green-100 dark:bg-night-600 text-green-700 dark:text-night-100' },
   { label: 'Cleanup centre', icon: Eraser, href: '/director/cleanup', color: 'bg-red-50 dark:bg-red-950/40 text-red-500 dark:text-red-300' },
   { label: 'Seasonal themes', icon: PartyPopper, href: '/director/seasonal', color: 'bg-red-50 dark:bg-red-950/40 text-red-500 dark:text-red-300' },

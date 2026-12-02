@@ -142,7 +142,16 @@ class Settings(BaseSettings):
     GYK_PRICE_FIELD: str = ""                              # the plan-row field holding the price for OUR account level, if rows carry several (see diagnose output)
     GYK_TRANSACTION_PIN: str = ""                          # only if purchases through the API also require your account PIN
     GYK_MIN_WALLET_NAIRA: int = 10000                      # warn when the GYKDATASUB wallet falls below this
-    GYK_UNMATCHED_FAIL_MINUTES: int = 90                   # a purchase we cannot find in their history after this long is treated as not delivered (refunded)
+    GYK_UNMATCHED_FAIL_MINUTES: int = 90                   # DEPRECATED, no longer used: an unmatched purchase is now flagged for review, and refunded only at BILLS_AUTO_REFUND_AFTER_HOURS
+    BILLS_REVIEW_AFTER_MINUTES: int = 120                   # GYKDATASUB: it cannot look a purchase up, so a person looks sooner than never
+    BILLS_REVIEW_AFTER_MINUTES_MONNIFY: int = 30            # Monnify says anything IN_PROGRESS past 15-30 minutes should be sent to them with its reference
+    BILLS_AUTO_REFUND_AFTER_HOURS: int = 24
+    BILLS_INCIDENT_HOLD_HOURS: int = 72                      # a payment caught in a supplier incident is held at most this long before it is refunded
+    SUPPLIER_INFRA_TRIP_AFTER: int = 2                       # infrastructure faults (unreadable reply, 5xx, timeout) inside the window that pause a supplier
+    SUPPLIER_INFRA_WINDOW_SECONDS: int = 600
+    SUPPLIER_CLEAN_PROBES_TO_REOPEN: int = 2                 # consecutive clean read-only probes before a paused supplier sells again
+    SUPPLIER_MIN_ANCHORS: int = 2                            # known-delivered purchases that must reappear in a repaired history before its silence counts as proof                # a payment the supplier still cannot confirm after this long is refunded to the customer's wallet (0 = never auto-refund)
+    BILLS_NEVER_SENT_AFTER_SECONDS: int = 180              # a pending payment whose supplier call was never started (server restarted mid-payment) is refunded after this long
     MONNIFY_MIN_WALLET_NAIRA: int = 20000    # warn when the Monnify wallet that pays for bills falls below this
     TERMII_MIN_BALANCE_NAIRA: int = 1000     # warn when SMS credit falls below this
     TERMII_CHANNEL: str = "generic"          # "dnd" delivers to Do-Not-Disturb numbers (needs an approved sender ID)
@@ -158,6 +167,7 @@ class Settings(BaseSettings):
     LOG_RETENTION_DRY_RUN: bool = False     # true = only count and log what WOULD be removed
     HEALTH_RETENTION_DAYS: int = 7          # never less than 3, whatever is set here
     ANALYTICS_RETENTION_DAYS: int = 60      # never less than 14, whatever is set here
+    SUPPLIER_BALANCE_LOG_RETENTION_DAYS: int = 30   # never less than 7, whatever is set here
 
     # ── Financial constants ───────────────────────────────────────
     CARD_TOTAL_MONTHS: int = 12

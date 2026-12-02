@@ -2,11 +2,11 @@ import logging
 import re
 import uuid
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.bill_payment import Biller, BillPaymentRequest, BillPaymentStatus, BillerCategory
@@ -15,15 +15,17 @@ from app.models.wallet import TxCategory, WalletTransaction
 from app.services.wallet_service import get_or_create_wallet, debit_wallet, credit_wallet
 from app.integrations.monnify_bills import get_bills_provider, MonnifyBillsError, vend_outcome
 from app.integrations.gyk import get_vtu_provider, VtuError, NETWORK_SLUGS
-from app.services import provider_router
+from app.services import provider_router, supplier_health
 from app.utils.audit import log_action
 from app.services import bill_config, bill_pricing
 
-from app.core.public_errors import public_message  # noqa: E402
+from app.core import bill_messages  # noqa: E402
+from app.core.config import settings  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
-PENDING_NOTE = "Waiting for the bills provider to confirm this payment."
+PENDING_NOTE = "We're confirming this with the network. You'll get a notification as soon as it's done."
+REVIEW_NOTE = bill_messages.PENDING_CHECKING
 # Prepaid electricity: the provider can say SUCCESS before the meter token exists (token "" and units "0").
 # That is NOT a finished purchase: the customer has paid, but has nothing to use. It stays pending until the token arrives.
 TOKEN_NOTE = "Payment received. Your electricity token is still being generated and will appear here automatically."
@@ -39,7 +41,7 @@ NO_TOKEN_NOTE = ("Payment received. No token was issued for this payment. This u
 def _units_are_zero(result) -> bool:
     u = _read_units(result)
     if u is None or str(u).strip() == "":
-        return True
+        return False        # the supplier simply did not say: that is not proof that no units were bought
     try:
         return float(str(u).replace(",", "")) == 0
     except ValueError:
@@ -540,7 +542,9 @@ async def _enforce_director_rules(db: AsyncSession, biller: Biller, customer_ref
         if not phone:
             raise ValueError("Enter a valid Nigerian phone number.")
         detected = bill_config.detect_network(phone)
-        if net and detected and detected != net:
+        if net and detected and detected != net and cfg.get("strict_network_check"):
+            # Off by default: number portability means a prefix proves nothing, and a wrong-network purchase is rejected by the
+            # supplier and refunded anyway. The director can switch this on to block the mismatch outright.
             raise ValueError(f"This number looks like a {detected} line, not {net}. Check the network.")
     if cat == BillerCategory.AIRTIME and amount_kobo:
         naira = amount_kobo / 100
@@ -648,8 +652,32 @@ async def _refund(db: AsyncSession, request: BillPaymentRequest, reason: str) ->
     return True
 
 
-async def _apply_outcome(db: AsyncSession, request: BillPaymentRequest, outcome: str, result: dict) -> None:
+async def _notify_customer(db: AsyncSession, request: BillPaymentRequest, title: str, body: str) -> None:
+    """Tell the customer how a payment that was pending ended. Best effort, in its own savepoint: a notification problem
+    must never undo a settlement or a refund."""
+    try:
+        from app.models.notification import NotificationType
+        from app.services.notification_service import send_notification
+        async with db.begin_nested():
+            await send_notification(db, user_id=request.customer_id, title=title, body=body, type=NotificationType.INFO,
+                                    related_entity_id=request.id, deep_link_url=f"/bill-payments/{request.id}/receipt")
+    except Exception:  # noqa: BLE001
+        logger.exception("[bills] could not notify the customer about %s", request.id)
+
+
+def _alert_review(request: BillPaymentRequest, title: str, **detail) -> None:
+    try:
+        from app.services.alert_service import raise_alert_soon
+        raise_alert_soon(severity="warning", category="bills", dedupe_key=f"bills:review:{request.id}", title=title,
+                         detail={"request_id": str(request.id), "phone_last4": str(request.customer_reference)[-4:],
+                                 "amount_naira": request.amount_kobo / 100, **detail})
+    except Exception:  # noqa: BLE001
+        logger.exception("[bills] could not raise the review alert for %s", request.id)
+
+
+async def _apply_outcome(db: AsyncSession, request: BillPaymentRequest, outcome: str, result: dict, *, notify: bool = False) -> None:
     """Move a request to its final state from a confirmed vend/requery outcome.
+    `notify` = tell the customer (used when the outcome arrives later, not while they are watching the pay screen).
     Does NOT commit — the caller does."""
     reference = result.get("transactionReference") if isinstance(result, dict) else None
     if reference:
@@ -675,30 +703,47 @@ async def _apply_outcome(db: AsyncSession, request: BillPaymentRequest, outcome:
         await db.flush()
     elif outcome == "SUCCESS":
         _mark_completed(request, result)
+        request.needs_review_at = None
         await db.flush()
         await log_action(
             db, actor_id=actor, action="bill_payment.completed",
             entity_type="bill_payment_request", entity_id=str(request.id),
             new_value={"amount_kobo": request.amount_kobo},
         )
+        if notify:
+            await _notify_customer(db, request, "Your purchase went through", "Your payment has been completed. Tap to see the receipt.")
     elif outcome == "FAILED":
         reason = (
             (result.get("responseMessage") or result.get("message")) if isinstance(result, dict) else None
         )
         if reason:
             logger.info("[bills] request %s failed at provider: %s", request.id, reason)
-        reason = public_message(reason, "We could not complete this payment. You have not been charged.")
-        await _refund(db, request, str(reason))
+        reason = bill_messages.failure_text(reason)          # the customer only ever sees one of our own sentences
+        try:
+            await _refund(db, request, str(reason))
+        except HTTPException as e:
+            # The money could not be returned (for example the wallet is frozen). Do NOT mark the payment failed and do NOT
+            # loop silently: keep it pending, flag it, and tell a director so a person can return the money.
+            logger.error("[bills] refund of %s was refused (%s); holding it for review", request.id, e.detail)
+            request.needs_review_at = request.needs_review_at or datetime.now(timezone.utc)
+            request.failure_reason = bill_messages.REFUND_ON_HOLD
+            _alert_review(request, "A failed bill payment could not be refunded automatically", refund_blocked=str(e.detail)[:120])
+            await db.flush()
+            return
         request.status = BillPaymentStatus.FAILED
         request.failure_reason = str(reason)
+        request.needs_review_at = None
         await db.flush()
         await log_action(
             db, actor_id=actor, action="bill_payment.failed_refunded",
             entity_type="bill_payment_request", entity_id=str(request.id),
             new_value={"amount_kobo": request.amount_kobo, "reason": str(reason)[:200]},
         )
+        if notify:
+            await _notify_customer(db, request, "Your purchase didn't go through", f"{reason} Tap to see the details.")
     else:
-        request.failure_reason = PENDING_NOTE
+        if request.needs_review_at is None:
+            request.failure_reason = PENDING_NOTE
         await db.flush()
 
 
@@ -758,11 +803,19 @@ async def _vend_with_failover(request, biller, sale, customer_reference, validat
     for index, name in enumerate(attempts):
         request.provider = name
         result, error = await _vend_once(name, biller, request, sale, customer_reference, validation_reference)
+        if error is not None and name == "vtu" and getattr(error, "infra", False):
+            # Their PLATFORM is unwell (unreadable reply, 5xx, timeout, database error text): count it even though the purchase itself is
+            # held, so the supplier is paused after 1-2 of these instead of after dozens of customers are stuck behind it.
+            incident_id = await supplier_health.note_infra_fault(name, fatal=bool(getattr(error, "fatal", False)), reason=getattr(error, "raw", "") or "")
+            if incident_id:
+                request.incident_id = incident_id
         if not _definite_provider_failure(name, result, error):
             await provider_router.note_success(name)
             break
-        tripped = await provider_router.note_failure(name)
         detail = getattr(error, "raw", None) or str((result or {}).get("responseMessage") or "")
+        # "Product not supported" says THIS product is wrong, not that the supplier is down: it still fails over, but it must
+        # not count towards switching the whole supplier off for everybody.
+        tripped = False if bill_messages.is_catalogue_error(detail) else await provider_router.note_failure(name)
         logger.warning("[bills] %s could not serve request %s (%s)%s", name, request.id, detail, "; marking it down" if tripped else "")
         if index + 1 < len(attempts):
             request.failed_over_from = first
@@ -778,6 +831,15 @@ async def _vend_with_failover(request, biller, sale, customer_reference, validat
     return result, error
 
 
+DUPLICATE_WINDOW_SECONDS = 60
+
+
+async def _request_by_key(db: AsyncSession, customer_id: uuid.UUID, key: str) -> BillPaymentRequest | None:
+    return (await db.execute(
+        select(BillPaymentRequest).where(BillPaymentRequest.customer_id == customer_id, BillPaymentRequest.idempotency_key == key)
+    )).scalar_one_or_none()
+
+
 async def pay_bill(
     db: AsyncSession, *,
     customer_id: uuid.UUID,
@@ -788,6 +850,7 @@ async def pay_bill(
     validation_reference: str | None = None,   # accepted for API compatibility, ignored — see _validate_for_vend
     initiated_by: InitiatedBy,
     officer_id: uuid.UUID | None = None,
+    idempotency_key: str | None = None,        # the app sends one key per purchase intent; a retry with the same key returns the original
 ) -> BillPaymentRequest:
     """
     Money-safe order of operations:
@@ -804,6 +867,14 @@ async def pay_bill(
          If step 3 itself fails, the request simply stays PENDING and the
          resolver finishes it — a vend is never lost or paid for twice.
     """
+    key = (idempotency_key or "").strip()[:80] or None
+    if key:
+        # A retry of a purchase we already took (the first call timed out, the customer tapped Pay again, the network
+        # replayed the request): return the original. Never debit twice for one intent.
+        existing = await _request_by_key(db, customer_id, key)
+        if existing is not None:
+            return existing
+
     biller = await db.get(Biller, biller_id)
     if not biller or not biller.is_active:
         raise ValueError("Biller not found or unavailable")
@@ -842,6 +913,20 @@ async def pay_bill(
     if _prov(biller) == "monnify":
         vend_validation_reference, validated_name, validated_address = await _validate_for_vend(get_bills_provider(), biller, customer_reference)
 
+    if not key:
+        # Client sent no key (an old app version, an officer tool): still refuse an identical purchase made seconds ago.
+        recent = (await db.execute(
+            select(BillPaymentRequest.id).where(
+                BillPaymentRequest.customer_id == customer_id, BillPaymentRequest.biller_id == biller_id,
+                BillPaymentRequest.customer_reference == str(customer_reference).strip(),
+                BillPaymentRequest.amount_kobo == resolved_amount_kobo,
+                BillPaymentRequest.status.in_([BillPaymentStatus.PENDING, BillPaymentStatus.COMPLETED]),
+                BillPaymentRequest.created_at > datetime.now(timezone.utc) - timedelta(seconds=DUPLICATE_WINDOW_SECONDS),
+            ).limit(1)
+        )).first()
+        if recent:
+            raise ValueError(bill_messages.DUPLICATE)
+
     # Balance pre-check — a cheap early exit; debit_wallet below is the real,
     # row-locked check.
     wallet = await get_or_create_wallet(db, customer_id)
@@ -866,9 +951,18 @@ async def pay_bill(
         customer_address=validated_address,
         provider=attempts[0],
         status=BillPaymentStatus.PENDING,
+        idempotency_key=key,
     )
     db.add(request)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        # Two taps raced past the check above and the unique index caught the second one: hand back the first.
+        await db.rollback()
+        existing = await _request_by_key(db, customer_id, key) if key else None
+        if existing is not None:
+            return existing
+        raise
 
     # ── 1. Reserve the money ──────────────────────────────────────
     try:
@@ -881,7 +975,11 @@ async def pay_bill(
     except HTTPException as e:
         # Insufficient balance (lost a race with another spend) or frozen wallet.
         raise ValueError(str(e.detail))
-    await db.commit()   # debit + PENDING request are now durable
+    # Record that we are ABOUT to call the supplier, durably, before doing it. A pending request that has no vend_sent_at was
+    # never sent (the server restarted between the debit and the call) and can be refunded with certainty; one that has it may
+    # have been delivered and is only ever settled from what the supplier says.
+    request.vend_sent_at = datetime.now(timezone.utc)
+    await db.commit()   # debit + PENDING request + "about to send" are now durable
 
     # ── 2. Vend (with a safe failover for airtime) ───────────────
     result, vend_error = await _vend_with_failover(request, biller, sale, customer_reference, vend_validation_reference, attempts)
@@ -923,13 +1021,18 @@ async def pay_bill(
     return request
 
 
-async def resolve_pending_bill(db: AsyncSession, request_id: uuid.UUID) -> BillPaymentRequest | None:
+async def resolve_pending_bill(db: AsyncSession, request_id: uuid.UUID, *, history_cache_seconds: float = 0) -> BillPaymentRequest | None:
     """
-    Requery Monnify for a PENDING request and settle it: COMPLETED on a
-    confirmed success, refund + FAILED on a confirmed failure, untouched if
-    Monnify still says in-progress or can't be reached. Safe to call any
-    number of times, from anywhere (a status poll, a cron script) — the row
+    Settle a PENDING request. Safe to call any number of times, from anywhere (a status poll, the sweeper, a script): the row
     is locked while it runs and a refund can only ever happen once.
+
+    Every pending payment now has an ending:
+      * never sent to the supplier (server restarted mid-payment)  -> refunded after BILLS_NEVER_SENT_AFTER_SECONDS
+      * supplier confirms success                                  -> COMPLETED (customer notified)
+      * supplier confirms failure                                  -> refunded, FAILED (customer notified)
+      * supplier cannot say, after BILLS_REVIEW_AFTER_MINUTES      -> flagged for a director, customer told we are checking
+      * supplier still cannot say, after BILLS_AUTO_REFUND_AFTER_HOURS -> refunded to the customer, FAILED, director alerted
+    The customer's money is never held without a deadline, and a purchase that MAY have been delivered is never refunded early.
     """
     request = (await db.execute(
         select(BillPaymentRequest).where(BillPaymentRequest.id == request_id)
@@ -939,11 +1042,34 @@ async def resolve_pending_bill(db: AsyncSession, request_id: uuid.UUID) -> BillP
         await db.commit()   # release the lock
         return request
 
-    result = None
+    now = datetime.now(timezone.utc)
+    age_seconds = (now - request.created_at).total_seconds() if request.created_at else 0
+    notify = age_seconds > 20          # the customer is not staring at the pay screen any more: tell them how it ended
+    request.last_checked_at = now
+
+    # 1. Never sent: nothing can have been bought, so a refund is certain to be right.
+    if request.vend_sent_at is None and age_seconds >= settings.BILLS_NEVER_SENT_AFTER_SECONDS:
+        logger.warning("[bills] request %s was debited but never sent to a supplier: refunding", request.id)
+        await _apply_outcome(db, request, "FAILED", {"message": "never sent"}, notify=notify)
+        await db.commit()
+        return request
+
+    # Was this purchase caught in a supplier incident (their platform was broken while it waited)? Then their silence is not evidence.
+    incident = None
     if _prov(request) == "vtu":
-        # The supplier cannot look a purchase up by our reference, so we match it in their wallet history (phone + time).
-        from app.core.config import settings
-        # Exclude references already claimed by other completed requests for this phone
+        incident = await supplier_health.incident_for(db, "vtu", request.vend_sent_at or request.created_at)
+        if incident is not None and request.incident_id is None:
+            request.incident_id = incident.id
+            if request.needs_review_at is None:
+                request.needs_review_at = now
+    if request.incident_id is not None:
+        await _incident_note(db, request)
+
+    # 2. Ask the supplier.
+    result = None
+    proven_absent = False
+    if _prov(request) == "vtu":
+        # The supplier cannot look a purchase up by our reference, so we match it in their wallet history.
         claimed_refs = set((await db.execute(
             select(BillPaymentRequest.provider_reference)
             .where(
@@ -954,23 +1080,25 @@ async def resolve_pending_bill(db: AsyncSession, request_id: uuid.UUID) -> BillP
                 BillPaymentRequest.id != request.id,
             )
         )).scalars().all())
-        found = await get_vtu_provider().find_purchase(
-            phone=request.customer_reference, since=request.created_at, exclude_references=claimed_refs
-        )
-        age_minutes = (datetime.now(timezone.utc) - request.created_at).total_seconds() / 60 if request.created_at else 0
-        if found and found.get("vendStatus") == "NOT_FOUND":
-            # History is readable and has nothing for this phone since we asked: only after a long wait is that treated as "never delivered".
-            result = {"vendStatus": "FAILED", "responseMessage": "not found in the supplier's history"} if age_minutes >= settings.GYK_UNMATCHED_FAIL_MINUTES else None
+        face_kobo = request.vend_amount_kobo or request.amount_kobo
+        vtu = get_vtu_provider()
+        if await provider_router.is_down("vtu"):
+            found = None                 # paused for an incident: do not hammer a platform we know is broken
         else:
-            result = found
-        if result is None and age_minutes >= 60:
-            try:
-                from app.services.alert_service import raise_alert_soon
-                raise_alert_soon(severity="warning", category="bills", dedupe_key=f"vtu:review:{request.id}",
-                                 title="A VTU purchase has been pending for over an hour and needs a human check",
-                                 detail={"request_id": str(request.id), "phone_last4": str(request.customer_reference)[-4:], "minutes": int(age_minutes)})
-            except Exception:  # noqa: BLE001
-                pass
+            found = await vtu.find_purchase(
+                phone=request.customer_reference, since=request.created_at, exclude_references=claimed_refs,
+                reference=request.provider_reference, amount_naira=face_kobo / 100, cache_seconds=history_cache_seconds,
+            )
+            fault = getattr(vtu, "last_fault", None)
+            if found is None and fault is not None:
+                # An unreadable history is itself a sign their platform is unwell: it counts towards pausing them.
+                await supplier_health.note_infra_fault("vtu", fatal=bool(fault.fatal), reason=fault.raw)
+        silent = bool(found and found.get("vendStatus") == "NOT_FOUND")
+        # NOT_FOUND is NOT "failed": the history may simply not show it yet, or show it under a shape we cannot read. It becomes a
+        # refund only (a) when the supplier was healthy throughout and the 24 h deadline below passes, or (b) when an incident
+        # closed and the repaired history was PROVEN complete (every purchase we know was delivered reappeared in it).
+        proven_absent = silent and incident is not None and supplier_health.silence_is_proof(incident, request.vend_sent_at)
+        result = None if silent else found
     else:
         provider = get_bills_provider()
         for reference in _vend_references(request):
@@ -980,18 +1108,67 @@ async def resolve_pending_bill(db: AsyncSession, request_id: uuid.UUID) -> BillP
             except MonnifyBillsError as e:
                 logger.info("[bills] requery of %s by %s failed: %s", request.id, reference, e.raw)
 
-    if result is None:
-        await db.commit()   # release the lock; still pending
+    if proven_absent:
+        logger.warning("[bills] request %s absent from a history proven complete after incident %s: refunding", request.id, request.incident_id)
+        await _apply_outcome(db, request, "FAILED", {"message": "not confirmed"}, notify=True)
+        await db.commit()
         return request
 
+    # 3. The supplier gave an answer: settle from it.
+    if result is not None:
+        try:
+            await _apply_outcome(db, request, vend_outcome(result), result, notify=notify)
+            if request.status == BillPaymentStatus.PENDING:
+                _escalate_if_old(request, age_seconds)
+            await db.commit()
+        except Exception:
+            logger.exception("[bills] could not settle pending request %s", request.id)
+            await db.rollback()
+            await db.refresh(request)
+        return request
+
+    # 4. The supplier cannot say. Give it until the deadline, then return the customer's money.
+    # A payment caught in a supplier incident is held longer (BILLS_INCIDENT_HOLD_HOURS): the supplier may well have delivered while its
+    # platform could not say so. After that cap the customer's money comes back and a director is told to check with the supplier.
+    hard_deadline = (settings.BILLS_INCIDENT_HOLD_HOURS if request.incident_id else settings.BILLS_AUTO_REFUND_AFTER_HOURS) * 3600
     try:
-        await _apply_outcome(db, request, vend_outcome(result), result)
+        if hard_deadline and age_seconds >= hard_deadline:
+            logger.error("[bills] request %s unconfirmed after %.1fh: refunding the customer", request.id, age_seconds / 3600)
+            _alert_review(request, "An unconfirmed bill payment was refunded at the deadline: check it with the supplier",
+                          hours=round(age_seconds / 3600, 1), supplier=_prov(request), incident=str(request.incident_id) if request.incident_id else None)
+            await _apply_outcome(db, request, "FAILED", {"message": "not confirmed"}, notify=True)
+        else:
+            _escalate_if_old(request, age_seconds)
         await db.commit()
     except Exception:
-        logger.exception("[bills] could not settle pending request %s", request.id)
+        logger.exception("[bills] could not update pending request %s", request.id)
         await db.rollback()
         await db.refresh(request)
     return request
+
+
+async def _incident_note(db: AsyncSession, request: BillPaymentRequest) -> None:
+    """Tell the customer, once, that a supplier problem (not their money) is why this is slow, and when the money comes back."""
+    if request.status != BillPaymentStatus.PENDING or request.failure_reason in (bill_messages.SUPPLIER_INCIDENT, TOKEN_NOTE):
+        return
+    request.failure_reason = bill_messages.SUPPLIER_INCIDENT
+    await _notify_customer(db, request, "Your data purchase is being confirmed", bill_messages.SUPPLIER_INCIDENT)
+
+
+def _escalate_if_old(request: BillPaymentRequest, age_seconds: float) -> None:
+    """After BILLS_REVIEW_AFTER_MINUTES still pending: flag it once for a director and tell the customer, in plain words,
+    that we are checking and when their money comes back if it cannot be completed. Electricity waiting for a token keeps its
+    own wording."""
+    review_minutes = settings.BILLS_REVIEW_AFTER_MINUTES if _prov(request) == "vtu" else settings.BILLS_REVIEW_AFTER_MINUTES_MONNIFY
+    if age_seconds < review_minutes * 60 or request.status != BillPaymentStatus.PENDING:
+        return
+    if request.needs_review_at is None:
+        request.needs_review_at = datetime.now(timezone.utc)
+        if request.incident_id is None:        # an incident raises ONE alert for all of its payments, not one per payment
+            _alert_review(request, "A bill payment has been pending for a long time and needs a human check",
+                          minutes=int(age_seconds / 60), supplier=_prov(request))
+    if request.failure_reason != TOKEN_NOTE and request.incident_id is None:
+        request.failure_reason = REVIEW_NOTE
 
 
 async def backfill_missing_token(db: AsyncSession, request: BillPaymentRequest) -> BillPaymentRequest:
@@ -1028,31 +1205,47 @@ async def backfill_missing_token(db: AsyncSession, request: BillPaymentRequest) 
 
 
 
-async def sweep_pending_bills(db: AsyncSession, *, limit: int = 50) -> dict:
+def _recheck_gap_seconds(age_seconds: float) -> float:
+    """How long to leave a pending payment alone between supplier checks: often when it is new, gently when it is old,
+    but never 'never' (the old sweeper stopped looking after 3 days)."""
+    if age_seconds < 3600:
+        return 90
+    if age_seconds < 24 * 3600:
+        return 600
+    return 1800
+
+
+async def sweep_pending_bills(db: AsyncSession, *, limit: int = 100) -> dict:
     """
-    Settle PENDING bill payments without waiting for the customer to reopen the app: requery each one and complete it
-    (token present), refund it (provider confirms failure) or leave it. Prepaid electricity stuck without a token for over
-    30 minutes alerts the directors ONCE. It is never auto-refunded: the provider said SUCCESS, so Monnify/the DisCo
-    has to produce the token or confirm a reversal first.
+    Settle PENDING bill payments without waiting for the customer to reopen the app. EVERY pending payment is covered, however
+    old: the least recently checked goes first, and each is re-checked on a back-off so a long list cannot starve newer
+    payments or hammer the supplier. Prepaid electricity stuck without a token for over 30 minutes alerts the directors ONCE;
+    it is never auto-refunded because the provider said SUCCESS.
     """
-    from datetime import timedelta
     from app.core.redis_client import get_redis
     from app.models.notification import NotificationType
     from app.models.user import User, UserRole
     from app.services.notification_service import send_notification
 
     now = datetime.now(timezone.utc)
-    ids = [r for (r,) in (await db.execute(
-        select(BillPaymentRequest.id)
+    candidates = (await db.execute(
+        select(BillPaymentRequest.id, BillPaymentRequest.created_at, BillPaymentRequest.last_checked_at)
         .where(BillPaymentRequest.status == BillPaymentStatus.PENDING,
-               BillPaymentRequest.created_at < now - timedelta(seconds=30),
-               BillPaymentRequest.created_at > now - timedelta(days=3))
-        .order_by(BillPaymentRequest.created_at).limit(limit)
-    )).all()]
+               BillPaymentRequest.created_at < now - timedelta(seconds=30))
+        .order_by(func.coalesce(BillPaymentRequest.last_checked_at, BillPaymentRequest.created_at))
+        .limit(limit * 4)
+    )).all()
+    ids = []
+    for rid, created, checked in candidates:
+        if checked is not None and (now - checked).total_seconds() < _recheck_gap_seconds((now - created).total_seconds()):
+            continue
+        ids.append(rid)
+        if len(ids) >= limit:
+            break
     settled = alerted = 0
     for rid in ids:
         try:
-            request = await resolve_pending_bill(db, rid)
+            request = await resolve_pending_bill(db, rid, history_cache_seconds=60)   # one history read serves the whole sweep
         except Exception:
             logger.exception("[bills] sweep could not resolve %s", rid)
             await db.rollback()

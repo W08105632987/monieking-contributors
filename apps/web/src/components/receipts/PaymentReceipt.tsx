@@ -170,7 +170,7 @@ export function PaymentReceipt(props: PaymentReceiptProps) {
               <div className="px-5 pb-5">
                 {status === 'failed' && failureReason && (
                   <div className="mt-4 rounded-xl bg-red-50 dark:bg-red-900/20 px-3.5 py-3 text-[13px] leading-snug text-red-700 dark:text-red-300 break-words">
-                    {failureReason} — you were not charged for this transaction.
+                    {failureReason} Your wallet has been refunded.
                   </div>
                 )}
                 {status === 'completed' && failureReason?.startsWith('Payment received. No token was issued') && (
@@ -183,7 +183,7 @@ export function PaymentReceipt(props: PaymentReceiptProps) {
                   <div className="mt-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 px-3.5 py-3 text-[13px] leading-snug text-amber-700 dark:text-amber-300">
                     {failureReason?.startsWith('Payment received')
                       ? `${failureReason} You will not be charged again.`
-                      : 'This payment is still being confirmed. You will not be charged twice, and any failed payment is refunded automatically.'}
+                      : failureReason || 'This payment is still being confirmed. You will not be charged twice, and if it cannot be completed your money goes back to your wallet.'}
                   </div>
                 )}
 

@@ -1,12 +1,12 @@
-"""The nightly log prune can only ever touch two log tables, and a bad setting can never wipe them.
+"""The nightly log prune can only ever touch three log tables, and a bad setting can never wipe them.
 Pure logic: no database needed."""
 from datetime import datetime, timedelta, timezone
 
 from app.core import log_retention as R
 
 
-def test_only_the_two_log_tables_are_targets():
-    assert {t.table for t in R.TARGETS} == {"health_check_results", "analytics_events"}
+def test_only_the_three_log_tables_are_targets():
+    assert {t.table for t in R.TARGETS} == {"health_check_results", "analytics_events", "supplier_balance_log"}
 
 
 def test_generated_sql_names_only_those_tables():

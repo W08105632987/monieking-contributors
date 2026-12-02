@@ -41,7 +41,7 @@ export default function MonnifyCenterPage() {
     <div className="min-h-dvh bg-green-50/40 px-4 pb-28 pt-6 dark:bg-night-800">
       <div className="mx-auto max-w-3xl space-y-4">
         <button onClick={() => nav(-1)} aria-label="Back" className="flex h-9 w-9 items-center justify-center rounded-full bg-green-100 dark:bg-night-600"><ArrowLeft className="h-4 w-4" /></button>
-        <div><h1 className="text-2xl font-extrabold text-green-950 dark:text-white">Monnify center</h1><p className={sub}>What Monnify holds for us, what it still owes us, and everything that went through it. No need to log in to Monnify.</p></div>
+        <div><h1 className="text-2xl font-extrabold text-green-950 dark:text-white">Monnify center</h1><p className={sub}>What Monnify holds for us, what it still owes us, and everything that went through it. No need to log in to Monnify.</p><button onClick={() => nav('/director/bills-center')} className="mt-1 text-xs font-bold text-green-700 underline dark:text-night-200">Bills center: reconcile bill payments against this wallet</button></div>
 
         <div className="flex flex-wrap gap-1.5">
           {PRESETS.map(([id, l]) => <button key={id} onClick={() => { setPeriod(presetPeriod(id)); setPage(0) }} className={`rounded-full px-3 py-1.5 text-xs font-bold ${period.label === presetPeriod(id).label ? 'bg-green-600 text-white' : 'bg-white text-green-800 dark:bg-night-600 dark:text-white'}`}>{l}</button>)}

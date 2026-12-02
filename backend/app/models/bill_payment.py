@@ -114,5 +114,12 @@ class BillPaymentRequest(Base):
     provider_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
     failed_over_from:   Mapped[str | None] = mapped_column(String(10), nullable=True)
 
+    # Money-safety bookkeeping (see supabase/migrations/075_bills_hardening.sql).
+    idempotency_key: Mapped[str | None] = mapped_column(String(80), nullable=True)      # same key = same purchase, never charged twice
+    vend_sent_at:    Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # committed BEFORE the supplier is called
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # last time the resolver asked the supplier
+    incident_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("supplier_incidents.id", ondelete="SET NULL"), nullable=True)   # the supplier incident this payment got caught in
+    needs_review_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # pending too long: a director should look
+
     created_at:   Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
