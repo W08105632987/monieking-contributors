@@ -188,7 +188,8 @@ async def public_config(user: CurrentUser, db: AsyncSession = Depends(get_db), r
         await service.can_create(db, rules, user)
     except GroupError as e:
         can_create, why = False, e.message
-    return {"enabled": rules.get("groups_enabled"), "test_money_only": not rules.live, "can_create": can_create, "why_not": why,
+    access = await service.has_access(db, rules, user)
+    return {"enabled": rules.get("groups_enabled"), "access": access, "pilot_only": bool(rules.get("pilot_only")), "test_money_only": not rules.live, "can_create": can_create, "why_not": why,
             "withdrawal_fee_bps": rules.get("withdrawal_fee_bps"), "contribution_fee_mode": rules.get("contribution_fee_mode"), "contribution_fee_bps": rules.get("contribution_fee_bps"),
             "contribution_fee_flat_kobo": rules.get("contribution_fee_flat_kobo"), "max_members": rules.get("max_members"), "max_group_balance_kobo": rules.get("max_group_balance_kobo"),
             "grace_days_max": rules.get("grace_days_max"), "min_contribution_kobo": rules.get("min_contribution_kobo"), "premium_annual_price_kobo": rules.get("premium_annual_price_kobo"),

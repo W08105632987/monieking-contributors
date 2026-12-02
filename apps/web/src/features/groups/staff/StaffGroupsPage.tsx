@@ -3,11 +3,12 @@ import { formatNaira } from '@/lib/utils'
 import { useAuthStore } from '@/store/auth.store'
 import { uploadDocument } from '@/lib/uploadDocument'
 import toast from '@/lib/notify'
+import { api } from '@/lib/api'
 import { bpsText, post, put, useGAction, useGQ } from '../api'
 import { BigButton, Card, Empty, Field, GroupsPage, MoneyInput, Pill, SectionTitle, Sheet, Skel, Stat, Tabs, dShort, inputCls, toKobo } from '../ui'
 
 const A = '/groups-admin'
-type Tab = 'queue' | 'treasury' | 'settings' | 'freezes'
+type Tab = 'queue' | 'treasury' | 'settings' | 'freezes' | 'pilot'
 
 /** MonieKing's side of Groups: approve and pay withdrawals, move and prove the money, change the rules, freeze a group. */
 export default function StaffGroupsPage() {
@@ -18,13 +19,38 @@ export default function StaffGroupsPage() {
   const open = q ? ['awaiting_director_approval', 'ready_to_claim', 'processing', 'open_disputes', 'limit_exceptions', 'accounts_to_verify', 'transfers_to_confirm', 'adjustments_to_approve', 'flags'].reduce((n, k) => n + (q[k]?.length ?? 0), 0) : 0
   return (
     <GroupsPage title="Groups: MonieKing desk" subtitle={me ? `${me.system_role}${me.finance_roles.length ? ' · ' + me.finance_roles.map((r) => r.replace('_', ' ')).join(', ') : ''}` : undefined} back="/director/dashboard">
-      <Tabs tabs={[{ key: 'queue', label: 'To do', badge: open }, { key: 'treasury', label: 'Money' }, { key: 'settings', label: 'Rules' }, { key: 'freezes', label: 'Freezes' }]} value={tab} onChange={setTab} />
+      <Tabs tabs={[{ key: 'queue', label: 'To do', badge: open }, { key: 'treasury', label: 'Money' }, { key: 'settings', label: 'Rules' }, { key: 'freezes', label: 'Freezes' }, ...(me?.system_role === 'director' ? [{ key: 'pilot' as const, label: 'Pilot' }] : [])]} value={tab} onChange={setTab} />
       {(tab === 'queue' || tab === 'treasury') && <label className="mb-3 flex items-center gap-2 text-xs font-bold text-green-800 dark:text-night-100"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />Show real money (off = test money)</label>}
       {tab === 'queue' && <Queue q={q} me={me} />}
       {tab === 'treasury' && <Treasury live={live} />}
       {tab === 'settings' && <Settings director={me?.system_role === 'director'} />}
       {tab === 'freezes' && <Freezes />}
+      {tab === 'pilot' && <Pilot />}
     </GroupsPage>
+  )
+}
+
+/* ───────────── pilot testers: only these customers may create groups while 'Pilot only' is on ───────────── */
+function Pilot() {
+  const { data } = useGQ<{ users: { user_id: string; name: string; phone: string }[] }>('pilot', `${A}/pilot-users`)
+  const [q, setQ] = useState('')
+  const { data: found } = useGQ<{ users: { user_id: string; name: string; phone: string }[] }>('pilot-find', `${A}/pilot-users/search`, { q: q.trim() }, q.trim().length >= 2)
+  const add = useGAction((id: string) => post(`${A}/pilot-users`, { user_id: id }), { success: 'Added to the pilot', onSuccess: () => setQ('') })
+  const remove = useGAction((id: string) => api.delete(`${A}/pilot-users/${id}`), { success: 'Removed from the pilot' })
+  const onList = new Set((data?.users ?? []).map((u) => u.user_id))
+  return (
+    <div className="space-y-2 pb-6">
+      <p className="text-xs text-green-700 dark:text-night-200">While the pilot is on, only the people below can create a group. Everyone else can still join a group they are invited to. Turn the pilot off under Rules, "Pilot only".</p>
+      <Field label="Find a customer to add"><input value={q} onChange={(e) => setQ(e.target.value)} className={inputCls} placeholder="Name or phone number" /></Field>
+      {found?.users.map((u) => (
+        <Card key={u.user_id} className="!p-3"><div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-extrabold">{u.name}</p><p className="text-[11px] text-green-600">{u.phone}</p></div>
+          {onList.has(u.user_id) ? <Pill tone="green">On the list</Pill> : <button className="rounded-full bg-green-700 px-3 py-1 text-xs font-bold text-white" disabled={add.isPending} onClick={() => add.mutate(u.user_id)}>Add</button>}</div></Card>))}
+      {q.trim().length >= 2 && found && !found.users.length && <p className="text-xs text-green-600">No customer matches that.</p>}
+      <SectionTitle>Pilot testers{data ? ` (${data.users.length})` : ''}</SectionTitle>
+      {!data ? <Skel /> : !data.users.length ? <Empty icon={<span className="text-2xl">👥</span>} title="Nobody yet" text="Search above and add the customers who should test Groups." /> : data.users.map((u) => (
+        <Card key={u.user_id} className="!p-3"><div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-extrabold">{u.name}</p><p className="text-[11px] text-green-600">{u.phone}</p></div>
+          <button className="rounded-full border border-red-300 px-3 py-1 text-xs font-bold text-red-700" disabled={remove.isPending} onClick={() => remove.mutate(u.user_id)}>Remove</button></div></Card>))}
+    </div>
   )
 }
 

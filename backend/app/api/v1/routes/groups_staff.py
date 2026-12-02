@@ -239,6 +239,18 @@ async def pilot_users(user: DirectorOrAdmin, db: AsyncSession = Depends(get_db))
     return {"users": [{"user_id": str(p.user_id), "name": n, "phone": ph} for p, n, ph in rows]}
 
 
+@router.get("/pilot-users/search")
+async def search_pilot_candidates(user: DirectorOnly, q: str = Query(..., min_length=2, max_length=60), db: AsyncSession = Depends(get_db)):
+    """Find a customer to add to the pilot. Customers only, at most 15 rows, and only the three fields the screen needs."""
+    from sqlalchemy import or_
+    from app.models.user import UserRole
+    like = f"%{q.strip()}%"
+    rows = (await db.execute(select(User.id, User.full_name, User.phone_number)
+                             .where(User.role == UserRole.CUSTOMER, or_(User.full_name.ilike(like), User.phone_number.ilike(like)))
+                             .order_by(User.full_name).limit(15))).all()
+    return {"users": [{"user_id": str(i), "name": n, "phone": ph} for i, n, ph in rows]}
+
+
 @router.post("/pilot-users")
 async def add_pilot(body: PilotBody, user: DirectorOnly, db: AsyncSession = Depends(get_db)):
     if await db.get(MgPilotUser, body.user_id) is None:
