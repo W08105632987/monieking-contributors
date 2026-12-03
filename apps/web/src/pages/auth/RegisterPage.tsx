@@ -102,7 +102,7 @@ export default function RegisterPage() {
     if (step === 2 && !resolvedName) { toast.error(lookupError || 'Choose your bank and enter your account number so we can verify it'); return }
     const valid = await trigger(stepFields[step])
     if (!valid) return
-    if (step === 1 && confirmedName !== getValues('full_name').trim()) {
+    if (step === 1 && confirmedName !== getValues('full_name').trim().replace(/\s+/g, ' ')) {
       setNameAck(false); setShowNameConfirm(true); return   // must confirm the legal name before moving on
     }
     setStep(s => s + 1)
@@ -168,7 +168,7 @@ export default function RegisterPage() {
 
       try {
         await api.post('/auth/register', {
-          full_name:           values.full_name,
+          full_name:           values.full_name.trim().replace(/\s+/g, ' '),
           phone_number:        values.phone_number.replace(/\s+/g, ''),
           ...(values.email ? { email: values.email.trim() } : {}),
           bank_name:           bank?.name ?? values.bank_name,
@@ -266,6 +266,11 @@ export default function RegisterPage() {
                     className="input pl-10" {...register('full_name')} />
                 </div>
                 {errors.full_name && <p className="input-error">{errors.full_name.message}</p>}
+                {/(^\s|\s$|\s{2,})/.test(typedName) && (
+                  <p className="text-xs text-amber-700 mt-1">
+                    Extra spaces detected — please remove leading, trailing, or double spaces between names.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -484,7 +489,7 @@ export default function RegisterPage() {
             <div className="flex gap-3">
               <Button type="button" variant="ghost" size="md" className="flex-1" onClick={() => setShowNameConfirm(false)}>Edit name</Button>
               <Button type="button" variant="primary" size="md" className="flex-1" disabled={!nameAck}
-                onClick={() => { setConfirmedName(getValues('full_name').trim()); setShowNameConfirm(false); setStep(2) }}>
+                onClick={() => { setConfirmedName(getValues('full_name').trim().replace(/\s+/g, ' ')); setShowNameConfirm(false); setStep(2) }}>
                 Confirm and continue
               </Button>
             </div>

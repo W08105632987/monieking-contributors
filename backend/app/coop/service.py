@@ -532,7 +532,7 @@ async def sign(db: AsyncSession, rules: Rules, g: CoopGuarantee, user: User, tic
         raise CoopError("This loan is no longer looking for guarantors", 409)
     if not all(ticks.get(k) is True for k, _ in contract.TICKS):
         raise CoopError("Please tick every box to confirm you understand")
-    if (typed_name or "").strip().lower() != user.full_name.strip().lower():
+    if " ".join((typed_name or "").split()).lower() != " ".join((user.full_name or "").split()).lower():
         raise CoopError("Type your full name exactly as it appears on your account")
     if await active_guarantee_count(db, gm.id) >= int(rules.get("guarantee_max_active")):
         raise CoopError(f"You can have at most {rules.get('guarantee_max_active')} active guarantees", 409)
