@@ -16,6 +16,11 @@ class UserBase(BaseModel):
     next_of_kin_phone: Optional[str] = None
     zone_id: Optional[uuid.UUID] = None
 
+    @field_validator("full_name")
+    @classmethod
+    def normalize_full_name(cls, v: str) -> str:
+        return " ".join((v or "").split())
+
 
 class RegisterCustomerRequest(UserBase):
     password:            str
