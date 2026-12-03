@@ -1,5 +1,6 @@
 import { Avatar } from '@/components/ui/Avatar'
-import { ask as askConfirm, tell } from '@/lib/dialog'
+import { ask as askConfirm } from '@/lib/dialog'
+import { PaymentSuccess } from '@/components/ui/PaymentSuccess'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AlertTriangle, Banknote, CheckCircle2, Circle, Clock, Landmark, Lock, MessageCircle, UserPlus } from 'lucide-react'
@@ -121,17 +122,34 @@ function RepaySheet({ open, onClose, loan }: { open: boolean; onClose: () => voi
   const [v, setV] = useState('')
   const sources = loan.allowed_sources?.length ? loan.allowed_sources : ['contribution']
   const [src, setSrc] = useState<string>(sources[0])
+  const [done, setDone] = useState<{ amount: number; repaid: boolean } | null>(null)
+  const closeAll = () => { setDone(null); setV(''); onClose() }
   const stepUp = !!st?.rules?.step_up_required && st.rules.step_up_required !== 'off'
   const { ask, sheet } = useAuthPrompt()
   const m = useCoopAction(async (k: number) => {
     const auth = await ask(stepUp, "pin")
     if (auth === null) throw new Error('Cancelled')
-    return postIdem(`/coop/loans/${loan.id}/repay`, { amount_kobo: k, source: src, ...(auth ? { auth } : {}) }, newKey())
+    const r: any = await postIdem(`/coop/loans/${loan.id}/repay`, { amount_kobo: k, source: src, ...(auth ? { auth } : {}) }, newKey())
+    return { ...r, __amount: k }
   }, {
-    onSuccess: (r) => { setV(''); onClose(); if (r.repaid) window.setTimeout(() => { void tell('This loan is now fully repaid. Well done!', { title: 'Loan fully repaid', tone: 'success' }) }, 50) }, success: st?.test_mode === false ? 'Repayment recorded' : 'Repayment recorded (test money)',
+    onSuccess: (r: any) => { setV(''); setDone({ amount: r.__amount, repaid: !!r.repaid }) },
   })
   const k = toKobo(v)
   const next = loan.next_instalment ? loan.next_instalment.amount_kobo - loan.next_instalment.paid_kobo : 0
+  if (done) return (
+    <Sheet open={open} onClose={closeAll} title={done.repaid ? 'Loan fully repaid' : 'Repayment received'}>
+      <PaymentSuccess title={done.repaid ? 'Loan fully repaid' : 'Repayment received'} amountKobo={done.amount}
+        rows={[
+          { label: 'Paid from', value: src === 'contribution' ? 'Your contribution' : 'Your MonieKing wallet' },
+          { label: 'Loan', value: loan.loan_no },
+          done.repaid ? { label: 'Balance', value: 'Fully repaid', strong: true } : { label: 'Still to repay', value: formatNaira(Math.max(0, loan.total_due_kobo - done.amount)), strong: true },
+        ]}
+        note={done.repaid ? 'Well done! Every naira is paid back and your reliability record is better for it.' : undefined}
+        testNote={st?.test_mode === false ? undefined : 'Test money: no real wallet was used.'}>
+        <BigButton onClick={closeAll}>Done</BigButton>
+      </PaymentSuccess>
+    </Sheet>
+  )
   return (
     <Sheet open={open} onClose={onClose} title="Make a repayment">
       {sheet}
