@@ -72,3 +72,11 @@ Other defaults are the agreed pilot values: 50 members, ₦2,000,000 group balan
 * `tests/integration/test_groups_*.py`: real Postgres and the real migration: whole lifecycle, every control, accounting center, HTTP access, scheduled run.
   Run with `TEST_DATABASE_URL=postgresql+asyncpg://…/monieking_test pytest tests/integration/test_groups_flow.py tests/integration/test_groups_rules.py tests/integration/test_groups_api.py`.
 * `tests/unit/route_access.snapshot.json` was regenerated: it adds the Groups routes and two `phantom-airtime` director routes that were already in the repo but missing from the snapshot.
+
+
+## Pilot practice tools (Director > More > Groups desk > Pilot tab)
+- **Time travel**: moves the Groups clock forward (+1, 7, 14, 30, 90 days) and runs the daily job for the new date: amounts fall due, late marks, reminders, automatic payments. Only the date used for due dates moves; timestamps of real events stay real. Stored as the hidden setting `test_clock_offset_days`.
+- **Clear all practice data**: type RESET. Removes every practice group and everything inside it. Keeps the rules and their history, staff roles, the pilot tester list and SMS choices.
+- **Safety**: both refuse to run when real money is on or when any row anywhere is marked real (`is_test` false). The clear runs as a single statement with no CASCADE, so if anything outside Groups depended on these tables the database refuses and nothing is deleted. Test groups never send SMS and never touch wallets.
+- Endpoints (director only): `GET /groups-admin/pilot-tools`, `POST /groups-admin/pilot-tools/advance`, `POST /groups-admin/pilot-tools/reset`.
+- After a clear, notifications already sent to testers stay in their notification lists.

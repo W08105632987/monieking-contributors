@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ShieldCheck } from 'lucide-react'
 import { formatNaira } from '@/lib/utils'
 import { FREQ, bpsText, post, useGAction, useGQ } from '../api'
+import { GroupCelebration } from '../Celebration'
 import { BigButton, Card, GroupsPage, SectionTitle, Skel } from '../ui'
 
 interface Preview { group: { id: string; name: string; purpose: string | null; status: string }; digest: string; terms: any }
@@ -12,11 +14,13 @@ export default function JoinGroupPage() {
   const [sp] = useSearchParams()
   const token = sp.get('token') ?? ''
   const { data, error } = useGQ<Preview>('join', '/groups/join/preview', { token }, !!token)
-  const join = useGAction(() => post('/groups/join', { token, digest: data!.digest }), { success: 'You have joined the group.', onSuccess: (r: any) => nav(`/groups/${r.group_id}`, { replace: true }) })
+  const [joined, setJoined] = useState<string | null>(null)   // the group id once we are in: shows the welcome, then opens the group
+  const join = useGAction(() => post('/groups/join', { token, digest: data!.digest }), { onSuccess: (r: any) => setJoined(r.group_id) })
   const t = data?.terms
   const plan = t?.plan
   return (
     <GroupsPage title="Join a group" subtitle="Read the terms first" back="/groups">
+      {joined && <GroupCelebration eyebrow="You're in" title="Welcome to the group!" name={data?.group.name} body="Your place is saved. Here is where you can see what is due and who has paid." cta="Open my group" onDone={() => nav(`/groups/${joined}`, { replace: true })} />}
       {!token ? <Card>This invitation link is incomplete. Ask the group's admin to send it again.</Card> : error ? <Card><p className="font-bold text-red-700">This invitation is invalid or has expired.</p><p className="mt-1 text-xs text-green-700">Ask the group's admin for a new one.</p></Card> : !data ? <Skel h="h-48" /> : (
         <div className="space-y-3 pb-6">
           <Card>

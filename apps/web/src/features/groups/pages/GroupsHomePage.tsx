@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { HelpCircle, Link2, Plus, UsersRound } from 'lucide-react'
 import { formatNaira } from '@/lib/utils'
 import { post, useGAction, useGQ, useGroupsConfig, STATUS, type MyGroup } from '../api'
+import { GroupCelebration } from '../Celebration'
 import { GroupsOnboarding, groupsIntroSeen } from '../Onboarding'
 import { BigButton, Card, Empty, Field, GroupsPage, Pill, Sheet, Skel, inputCls } from '../ui'
 
@@ -15,18 +16,20 @@ export default function GroupsHomePage() {
   const { data: cfg } = useGroupsConfig()
   const { data } = useGQ<{ groups: MyGroup[] }>('mine', '/groups/mine')
   const [create, setCreate] = useState(false)
+  const [made, setMade] = useState<string | null>(null)   // id of the group just created: shows the celebration, then opens it
   const [guide, setGuide] = useState(() => !groupsIntroSeen())   // first visit shows the walk-through; the ? button brings it back
   const [join, setJoin] = useState(false)
   const [link, setLink] = useState('')
   const [f, setF] = useState({ name: '', purpose: '', category: 'family', member_limit: '', amount_visibility: 'officers', exit_policy_text: '', exit_charge_pct: '0' })
   const make = useGAction(() => post('/groups', { name: f.name.trim(), purpose: f.purpose.trim() || null, category: f.category, member_limit: f.member_limit ? Number(f.member_limit) : null,
     amount_visibility: f.amount_visibility, exit_policy_text: f.exit_policy_text.trim() || null, exit_charge_bps: Math.round(Number(f.exit_charge_pct || 0) * 100) }),
-  { success: 'Group created. Next, set up its plan and invite people.', onSuccess: (r: any) => { setCreate(false); nav(`/groups/${r.id}`) } })
+  { onSuccess: (r: any) => { setCreate(false); setMade(r.id) } })
 
   const token = (() => { try { const u = new URL(link.trim()); return u.searchParams.get('token') || '' } catch { return link.trim() } })()
   return (
     <GroupsPage title="MonieKing Groups" subtitle="Save together, with clear records" back="/customer/dashboard"
       right={<div className="flex items-center gap-2"><button onClick={() => setGuide(true)} aria-label="How Groups works" className="flex h-9 w-9 items-center justify-center rounded-full bg-green-100 text-green-700 dark:bg-night-600 dark:text-night-100"><HelpCircle className="h-5 w-5" /></button>{cfg?.can_create && <button onClick={() => setCreate(true)} className="flex h-9 items-center gap-1 rounded-full bg-green-700 px-3 text-xs font-extrabold text-white"><Plus className="h-4 w-4" />New</button>}</div>}>
+      {made && <GroupCelebration eyebrow="Done" title="Your group is ready!" body="Next, set up its plan and invite the people who will join you." cta="Set it up" onDone={() => nav(`/groups/${made}`)} />}
       {guide && <GroupsOnboarding testMoney={cfg?.test_money_only ?? true} onClose={() => setGuide(false)} />}
       {!data ? <Skel h="h-40" /> : !data.groups.length ? (
         <Empty icon={<UsersRound className="h-7 w-7" />} title="No groups yet"

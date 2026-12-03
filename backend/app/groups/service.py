@@ -22,8 +22,17 @@ CATEGORIES = ("family", "cooperative", "association", "business", "community", "
 CHANGEABLE = ("amount_kobo", "target_kobo", "grace_days", "allow_partial", "allow_overpay")
 
 
+_CLOCK_OFFSET_DAYS = 0
+
+
+def set_clock_offset(days: int) -> None:
+    """Set by load_rules on every request and job: the practice clock, always 0 when real money is on."""
+    global _CLOCK_OFFSET_DAYS
+    _CLOCK_OFFSET_DAYS = max(0, int(days))
+
+
 def today_utc() -> date:
-    return datetime.now(timezone.utc).date()
+    return (datetime.now(timezone.utc) + timedelta(days=_CLOCK_OFFSET_DAYS)).date()
 
 
 def _hash(token: str) -> str:
