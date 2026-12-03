@@ -141,7 +141,8 @@ function StatementSheet({ open, onClose, id, name }: { open: boolean; onClose: (
         <Card className="!p-3"><div className="grid grid-cols-2 gap-3"><Stat label="I have paid in" value={formatNaira(data.total_contributed_kobo)} /><Stat label="I still owe" value={formatNaira(data.outstanding_kobo)} /></div></Card>
         <div className="max-h-64 space-y-1 overflow-y-auto">{data.entries.length ? data.entries.map((e, i) => (
           <div key={i} className="flex justify-between rounded-lg bg-white px-3 py-2 text-xs dark:bg-night-700"><span>{dShort(e.at)} · {e.type.replace(/_/g, ' ')}</span><b className={e.amount_kobo < 0 ? 'text-red-600' : 'text-green-700'}>{formatNaira(e.amount_kobo)}</b></div>)) : <p className="text-xs text-green-600">Nothing yet.</p>}</div>
-        <BigButton tone="ghost" onClick={() => downloadFromApi(`/groups/${id}/statement.csv`, `${name} - my statement.csv`, { label: 'Statement' })}><FileText className="h-4 w-4" />Download (free)</BigButton>
+        <BigButton onClick={() => downloadFromApi(`/groups/${id}/statement.pdf`, `${name} - my statement.pdf`, { label: 'Statement' })}><FileText className="h-4 w-4" />Download my statement (PDF)</BigButton>
+        <BigButton tone="ghost" onClick={() => downloadFromApi(`/groups/${id}/statement.csv`, `${name} - my statement.csv`, { label: 'Statement' })}>Spreadsheet version (CSV)</BigButton>
       </div>)}
     </Sheet>
   )

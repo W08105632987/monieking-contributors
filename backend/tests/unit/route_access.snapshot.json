@@ -195,6 +195,7 @@
   "GET /api/v1/groups/{group_id}/readiness": "ANY LOGIN",
   "GET /api/v1/groups/{group_id}/statement": "ANY LOGIN",
   "GET /api/v1/groups/{group_id}/statement.csv": "ANY LOGIN",
+  "GET /api/v1/groups/{group_id}/statement.pdf": "ANY LOGIN",
   "GET /api/v1/groups/{group_id}/terms": "ANY LOGIN",
   "GET /api/v1/groups/{group_id}/withdrawals": "ANY LOGIN",
   "GET /api/v1/health": "PUBLIC",

@@ -334,7 +334,7 @@ async def member_statement(db: AsyncSession, user, group_id) -> dict:
     pays = (await db.execute(select(MgPayment).where(MgPayment.group_id == g.id, MgPayment.user_id == user.id).order_by(MgPayment.created_at))).scalars().all()
     owing = (await db.execute(select(func.coalesce(func.sum(MgObligation.due_kobo - MgObligation.paid_kobo), 0)).where(MgObligation.group_id == g.id, MgObligation.user_id == user.id))).scalar_one()
     entries = await ledger_page(db, g.id, limit=500, member_user_id=user.id)
-    return {"group": g.name, "group_no": g.group_no, "member": user.full_name, "total_contributed_kobo": await ledger.member_contributed(db, g.id, user.id),
+    return {"group": g.name, "group_no": g.group_no, "is_test": bool(g.is_test), "member": user.full_name, "total_contributed_kobo": await ledger.member_contributed(db, g.id, user.id),
             "outstanding_kobo": int(owing), "payments": [{"reference": p.reference, "at": p.created_at.isoformat(), "amount_kobo": p.amount_kobo, "fee_kobo": p.fee_kobo, "status": p.status} for p in pays],
             "entries": entries[::-1]}
 
