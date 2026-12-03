@@ -6,7 +6,7 @@ import { uploadDocument } from '@/lib/uploadDocument'
 import toast from '@/lib/notify'
 import { api } from '@/lib/api'
 import { bpsText, post, put, useGAction, useGQ } from '../api'
-import { BigButton, Card, Empty, Field, GroupsPage, MoneyInput, Pill, SectionTitle, Sheet, Skel, Stat, Tabs, dShort, inputCls, toKobo } from '../ui'
+import { ActionSheet, BigButton, Card, Empty, Field, GroupsPage, MoneyInput, MoreButton, Pill, SectionTitle, Sheet, Skel, Stat, Tabs, dShort, inputCls, toKobo, useCap } from '../ui'
 
 const A = '/groups-admin'
 type Tab = 'queue' | 'treasury' | 'settings' | 'freezes' | 'pilot'
@@ -110,9 +110,10 @@ function Queue({ q, me }: { q: any; me?: { system_role: string; finance_roles: s
   const [resolve, setResolve] = useState<any>(null)
   const [exc, setExc] = useState<any>(null)
   const [acct, setAcct] = useState<any>(null)
-  const dec = useGAction((v: { id: string; approve: boolean; reason?: string }) => post(`${A}/withdrawals/${v.id}/director-decision`, { approve: v.approve, reason: v.reason }), { success: 'Recorded', onSuccess: () => setRej(null) })
-  const claim = useGAction((id: string) => post(`${A}/withdrawals/${id}/claim`), { success: 'You now own this request. Nothing has been paid yet.' })
-  const wallet = useGAction((id: string) => post(`${A}/withdrawals/${id}/pay-wallet`, {}), { success: 'Paid into the wallet' })
+  const [ask, setAsk] = useState<null | { kind: 'approve' | 'claim' | 'wallet'; w: any }>(null)
+  const dec = useGAction((v: { id: string; approve: boolean; reason?: string }) => post(`${A}/withdrawals/${v.id}/director-decision`, { approve: v.approve, reason: v.reason }), { success: 'Recorded', onSuccess: () => { setRej(null); setAsk(null) } })
+  const claim = useGAction((id: string) => post(`${A}/withdrawals/${id}/claim`), { success: 'You now own this request. Nothing has been paid yet.', onSuccess: () => setAsk(null) })
+  const wallet = useGAction((id: string) => post(`${A}/withdrawals/${id}/pay-wallet`, {}), { success: 'Paid into the wallet', onSuccess: () => setAsk(null) })
   const exd = useGAction((v: { id: string; approve: boolean; reason: string }) => post(`${A}/exceptions/${v.id}/decision`, v), { success: 'Recorded', onSuccess: () => setExc(null) })
   const sweepC = useGAction((v: { id: string; received: boolean }) => post(`${A}/treasury/sweeps/${v.id}/confirm`, { received: v.received }), { success: 'Recorded' })
   const flag = useGAction((id: string) => post(`${A}/flags/${id}/review`), { success: 'Marked reviewed' })
@@ -130,34 +131,45 @@ function Queue({ q, me }: { q: any; me?: { system_role: string; finance_roles: s
     <div className="space-y-2 pb-6">
       {none && <Empty icon={<span className="text-2xl">✓</span>} title="Nothing waiting" text="Approvals, payments to record, accounts to check and disputes will appear here." />}
       {!!q.awaiting_director_approval.length && <SectionTitle>Waiting for a director</SectionTitle>}
-      {q.awaiting_director_approval.map((w: any) => W(w, director ? [btn('Approve', () => dec.mutate({ id: w.id, approve: true })), btn('Reject', () => setRej(w), 'r')] : <span className="text-[11px] text-green-600">Directors only</span>))}
+      <Capped items={q.awaiting_director_approval} render={(w: any) => W(w, director ? [btn('Review', () => setAsk({ kind: 'approve', w })), btn('Reject', () => setRej(w), 'r')] : <span className="text-[11px] text-green-600">Directors only</span>)} />
       {!!q.ready_to_claim.length && <SectionTitle>Approved: ready to be claimed</SectionTitle>}
-      {q.ready_to_claim.map((w: any) => W(w, director ? (w.destination === 'wallet' ? btn('Pay into wallet', () => wallet.mutate(w.id)) : btn('Claim it', () => claim.mutate(w.id))) : null))}
+      <Capped items={q.ready_to_claim} render={(w: any) => W(w, director ? (w.destination === 'wallet' ? btn('Pay into wallet', () => setAsk({ kind: 'wallet', w })) : btn('Claim it', () => setAsk({ kind: 'claim', w }))) : null)} />
       {!!q.processing.length && <SectionTitle>Being paid</SectionTitle>}
-      {q.processing.map((w: any) => W(w, [w.claimed_by === user?.id ? btn('Record the payment', () => setPay(w)) : <span key="o" className="text-[11px] text-green-600">Owned by another director</span>, supervisor && btn('Reassign', () => setReassign(w), 'o')]))}
+      <Capped items={q.processing} render={(w: any) => W(w, [w.claimed_by === user?.id ? btn('Record the payment', () => setPay(w)) : <span key="o" className="text-[11px] text-green-600">Owned by another director</span>, supervisor && btn('Reassign', () => setReassign(w), 'o')])} />
       {!!q.awaiting_group_confirmation.length && <SectionTitle>Paid: waiting for the group to confirm</SectionTitle>}
-      {q.awaiting_group_confirmation.map((w: any) => W(w, <span className="text-[11px] text-green-600">Ref {w.bank_reference}</span>))}
+      <Capped items={q.awaiting_group_confirmation} render={(w: any) => W(w, <span className="text-[11px] text-green-600">Ref {w.bank_reference}</span>)} />
       {!!q.limit_exceptions.length && <SectionTitle>Limit exceptions</SectionTitle>}
-      {q.limit_exceptions.map((e: any) => <Card key={e.id} className="!p-3"><p className="text-xs">Day total would be <b>{formatNaira(e.total_requested_kobo)}</b> against a limit of {formatNaira(e.limit_kobo)}.</p><div className="mt-2 flex gap-2">{btn('Approve', () => setExc({ ...e, approve: true }))}{btn('Decline', () => setExc({ ...e, approve: false }), 'r')}</div></Card>)}
+      <Capped items={q.limit_exceptions} render={(e: any) => <Card key={e.id} className="!p-3"><p className="text-xs">Day total would be <b>{formatNaira(e.total_requested_kobo)}</b> against a limit of {formatNaira(e.limit_kobo)}.</p><div className="mt-2 flex gap-2">{btn('Approve', () => setExc({ ...e, approve: true }))}{btn('Decline', () => setExc({ ...e, approve: false }), 'r')}</div></Card>} />
       {!!q.open_disputes.length && <SectionTitle>Disputes</SectionTitle>}
-      {q.open_disputes.map((d: any) => <Card key={d.id} className="!p-3"><p className="text-xs text-red-700">{d.reason}</p><div className="mt-2">{btn('Resolve', () => setResolve(d))}</div></Card>)}
+      <Capped items={q.open_disputes} render={(d: any) => <Card key={d.id} className="!p-3"><p className="text-xs text-red-700">{d.reason}</p><div className="mt-2">{btn('Resolve', () => setResolve(d))}</div></Card>} />
       {!!q.accounts_to_verify.length && <SectionTitle>Payout accounts to check</SectionTitle>}
-      {q.accounts_to_verify.map((b: any) => <Card key={b.id} className="!p-3"><p className="text-sm font-extrabold">{b.account_name}</p><p className="text-xs text-green-700">{b.group} · {b.bank_name} {b.account_masked} · {b.kind.replace('_', ' ')}</p><p className={`text-[11px] font-bold ${b.name_match ? 'text-green-700' : 'text-red-700'}`}>{b.name_match ? 'Bank name matches' : 'Bank name does NOT match'}</p><div className="mt-2">{btn(b.status === 'pending_review' ? 'Check it' : 'Second approval', () => setAcct(b))}</div></Card>)}
+      <Capped items={q.accounts_to_verify} render={(b: any) => <Card key={b.id} className="!p-3"><p className="text-sm font-extrabold">{b.account_name}</p><p className="text-xs text-green-700">{b.group} · {b.bank_name} {b.account_masked} · {b.kind.replace('_', ' ')}</p><p className={`text-[11px] font-bold ${b.name_match ? 'text-green-700' : 'text-red-700'}`}>{b.name_match ? 'Bank name matches' : 'Bank name does NOT match'}</p><div className="mt-2">{btn(b.status === 'pending_review' ? 'Check it' : 'Second approval', () => setAcct(b))}</div></Card>} />
       {!!q.transfers_to_confirm.length && <SectionTitle>Transfers to confirm (someone else recorded them)</SectionTitle>}
-      {q.transfers_to_confirm.map((s: any) => <Card key={s.id} className="!p-3"><p className="text-sm font-extrabold">{formatNaira(s.amount_kobo)} {s.direction === 'to_bank' ? 'Monnify → bank' : 'bank → Monnify'}</p><p className="text-xs text-green-700">Ref {s.reference} · {s.transfer_date}</p><div className="mt-2 flex gap-2">{s.recorded_by !== user?.id ? [btn('It arrived', () => sweepC.mutate({ id: s.id, received: true })), btn('It did not', () => sweepC.mutate({ id: s.id, received: false }), 'r')] : <span className="text-[11px] text-green-600">A different person must confirm</span>}</div></Card>)}
+      <Capped items={q.transfers_to_confirm} render={(s: any) => <Card key={s.id} className="!p-3"><p className="text-sm font-extrabold">{formatNaira(s.amount_kobo)} {s.direction === 'to_bank' ? 'Monnify → bank' : 'bank → Monnify'}</p><p className="text-xs text-green-700">Ref {s.reference} · {s.transfer_date}</p><div className="mt-2 flex gap-2">{s.recorded_by !== user?.id ? [btn('It arrived', () => sweepC.mutate({ id: s.id, received: true })), btn('It did not', () => sweepC.mutate({ id: s.id, received: false }), 'r')] : <span className="text-[11px] text-green-600">A different person must confirm</span>}</div></Card>} />
       {!!q.adjustments_to_approve.length && <SectionTitle>Corrections to approve</SectionTitle>}
-      {q.adjustments_to_approve.map((a: any) => <Card key={a.id} className="!p-3"><p className="text-sm font-extrabold">{formatNaira(a.delta_kobo)}</p><p className="text-xs text-green-700">{a.reason}</p><div className="mt-2 flex gap-2">{btn('Approve', () => adj.mutate({ id: a.id, approve: true, reason: 'Checked' }))}{btn('Reject', () => adj.mutate({ id: a.id, approve: false, reason: 'Not accepted' }), 'r')}</div></Card>)}
+      <Capped items={q.adjustments_to_approve} render={(a: any) => <Card key={a.id} className="!p-3"><p className="text-sm font-extrabold">{formatNaira(a.delta_kobo)}</p><p className="text-xs text-green-700">{a.reason}</p><div className="mt-2 flex gap-2">{btn('Approve', () => adj.mutate({ id: a.id, approve: true, reason: 'Checked' }))}{btn('Reject', () => adj.mutate({ id: a.id, approve: false, reason: 'Not accepted' }), 'r')}</div></Card>} />
       {!!q.flags.length && <SectionTitle>Flags</SectionTitle>}
-      {q.flags.map((f: any) => <Card key={f.id} className="!p-3"><p className="text-xs font-extrabold">{f.kind.replace(/_/g, ' ')}</p><p className="text-[11px] text-green-700 break-all">{JSON.stringify(f.detail)}</p><div className="mt-2">{btn('Mark reviewed', () => flag.mutate(f.id), 'o')}</div></Card>)}
+      <Capped items={q.flags} render={(f: any) => <Card key={f.id} className="!p-3"><p className="text-xs font-extrabold">{f.kind.replace(/_/g, ' ')}</p><p className="text-[11px] text-green-700 break-all">{JSON.stringify(f.detail)}</p><div className="mt-2">{btn('Mark reviewed', () => flag.mutate(f.id), 'o')}</div></Card>} />
 
       <ReasonSheet title="Reject this request" open={!!rej} onClose={() => setRej(null)} busy={dec.isPending} danger onSend={(r) => dec.mutate({ id: rej.id, approve: false, reason: r })} />
       <ReasonSheet title={exc?.approve ? 'Approve the exception' : 'Decline the exception'} open={!!exc} onClose={() => setExc(null)} busy={exd.isPending} danger={!exc?.approve} onSend={(r) => exd.mutate({ id: exc.id, approve: exc.approve, reason: r })} />
+      <ActionSheet open={ask?.kind === 'approve'} onClose={() => setAsk(null)} title="Approve this payout?" confirm="Yes, approve" busy={dec.isPending} error={dec.error}
+        intro={ask && <>Approve <b>{formatNaira(ask.w.amount_kobo)}</b> for {ask.w.group} ({ask.w.purpose}). It then becomes ready for a director to claim and pay. You will be asked for your PIN.</>} onConfirm={() => ask && dec.mutate({ id: ask.w.id, approve: true })} />
+      <ActionSheet open={ask?.kind === 'claim'} onClose={() => setAsk(null)} title="Claim this request?" confirm="Yes, claim it" busy={claim.isPending} error={claim.error}
+        intro={ask && <>Claiming makes you the director responsible for paying <b>{formatNaira(ask.w.net_kobo)}</b> to {ask.w.beneficiary?.account_name ?? 'the account'}. Nothing is paid yet; you record the bank payment next. If the Cooperative bank balance recorded in the app cannot cover it, the app will say so here.</>} onConfirm={() => ask && claim.mutate(ask.w.id)} />
+      <ActionSheet open={ask?.kind === 'wallet'} onClose={() => setAsk(null)} title="Pay into the member's wallet?" confirm="Pay now" busy={wallet.isPending} error={wallet.error}
+        intro={ask && <>This moves <b>{formatNaira(ask.w.net_kobo)}</b> into the member's wallet straight away. You will be asked for your PIN.</>} onConfirm={() => ask && wallet.mutate(ask.w.id)} />
       <PaidSheet w={pay} onClose={() => setPay(null)} />
       <ReassignSheet w={reassign} onClose={() => setReassign(null)} />
       <ResolveSheet d={resolve} onClose={() => setResolve(null)} />
       <AccountReview b={acct} onClose={() => setAcct(null)} />
     </div>
   )
+}
+
+function Capped({ items, render }: { items: any[]; render: (x: any) => React.ReactNode }) {
+  const cap = useCap(items.length, 10)
+  return <>{items.slice(0, cap.shown).map(render)}<MoreButton cap={cap} /></>
 }
 
 function PaidSheet({ w, onClose }: { w: any; onClose: () => void }) {

@@ -1,4 +1,5 @@
 import { sheetMotion } from '@/lib/motion'
+import { FeatureBanners } from '@/components/dashboard/FeatureBanners'
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -292,6 +293,7 @@ export default function WorkerDashboardPage() {
       <WorkerHeader title="Worker Station" subtitle={hasActiveJob ? 'Busy — 1 active job' : 'Free to claim'} />
 
       <main className="flex-1 px-4 py-4 space-y-5 max-w-lg mx-auto w-full">
+        <FeatureBanners groupsOnly />
         {/* Referral Card */}
         {user?.referral_code && (
           <div className="p-3.5 rounded-2xl bg-gradient-to-r from-green-900 via-green-950 to-green-900 text-white flex items-center justify-between shadow-sm border border-green-800">

@@ -8,10 +8,11 @@ import { uploadDocument } from '@/lib/uploadDocument'
 import toast from '@/lib/notify'
 import { BankPickerModal, type Bank } from '@/components/settings/BankPickerModal'
 import { PaymentSuccess } from '@/components/ui/PaymentSuccess'
+import { Contributions } from '../Contributions'
 import { newKey } from '../../coop/auth'
 import { FREQ, STATUS, bpsText, post, postIdem, put, useGAction, useGQ, useGroupsConfig, KIND,
   type Beneficiary, type Dashboard, type ExitQuote, type MemberRow, type PlanChange, type PreviewOut, type Quote, type Readiness, type Receipt, type Warning, type Withdrawal, type WithdrawalDetail } from '../api'
-import { Bar, BigButton, Card, Empty, Field, GroupsPage, MoneyInput, Pill, SectionTitle, Sheet, Skel, Stat, Tabs, dShort, inputCls, toKobo } from '../ui'
+import { ActionSheet, Bar, BigButton, Card, Empty, Field, GroupsPage, MoneyInput, MoreButton, Pill, SectionTitle, Sheet, Skel, Stat, Tabs, dShort, inputCls, toKobo, useCap } from '../ui'
 
 type Tab = 'overview' | 'members' | 'money' | 'manage'
 const isOfficer = (r?: string | null) => r === 'admin' || r === 'officer'
@@ -173,6 +174,7 @@ function ExitSheet({ open, onClose, id }: { open: boolean; onClose: () => void; 
 function Members({ d, id }: { d: Dashboard; id: string }) {
   const { data } = useGQ<{ members: MemberRow[] }>('members', `/groups/${id}/members`)
   const officer = isOfficer(d.my_role)
+  const mcap = useCap(data?.members.length ?? 0, 10)
   const [link, setLink] = useState('')
   const invite = useGAction(() => post<{ token: string }>(`/groups/${id}/invites`, { as_link: true, max_uses: 50 }), { onSuccess: (r) => setLink(`${window.location.origin}/groups/join?token=${r.token}`) })
   const role = useGAction((v: { u: string; role: string }) => post(`/groups/${id}/members/${v.u}/role`, { role: v.role }), { success: 'Role changed' })
@@ -184,7 +186,9 @@ function Members({ d, id }: { d: Dashboard; id: string }) {
       {link && (<Card className="!p-3"><p className="text-xs font-bold text-green-800 dark:text-night-100">Send this link. It expires and can be used by up to 50 people.</p><p className="mt-1 break-all text-xs text-green-700 dark:text-night-200">{link}</p>
         <div className="mt-2 grid grid-cols-2 gap-2"><BigButton tone="ghost" onClick={() => { navigator.clipboard?.writeText(link); toast.success('Link copied') }}><Copy className="h-4 w-4" />Copy</BigButton>
           <BigButton onClick={() => (navigator.share ? navigator.share({ title: d.group.name, text: `Join ${d.group.name} on MonieKing Groups`, url: link }) : window.open(`https://wa.me/?text=${encodeURIComponent(link)}`))}><Share2 className="h-4 w-4" />Share</BigButton></div></Card>)}
-      {!data ? <Skel h="h-32" /> : data.members.map((m) => {
+      {data && <Contributions rows={data.members as any} groupId={id} officer={officer} active={d.group.status === 'active'} />}
+      <SectionTitle>Members</SectionTitle>
+      {!data ? <Skel h="h-32" /> : data.members.slice(0, mcap.shown).map((m) => {
         const pt = m.payment_status ? PAY[m.payment_status] : null
         return (
           <Card key={m.user_id} className="!p-3">
@@ -200,6 +204,7 @@ function Members({ d, id }: { d: Dashboard; id: string }) {
               </div>)}
           </Card>)
       })}
+      <MoreButton cap={mcap} />
     </div>
   )
 }
@@ -209,6 +214,7 @@ function Money({ d, id }: { d: Dashboard; id: string }) {
   const me = useAuthStore((s) => s.user)
   const officer = isOfficer(d.my_role)
   const { data } = useGQ<{ withdrawals: Withdrawal[]; available_kobo: number }>('wd', `/groups/${id}/withdrawals`)
+  const wcap = useCap(data?.withdrawals.length ?? 0, 8)
   const [req, setReq] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [acct, setAcct] = useState(false)
@@ -218,7 +224,7 @@ function Money({ d, id }: { d: Dashboard; id: string }) {
       {officer && d.group.status === 'active' && <BigButton onClick={() => setReq(true)}><Plus className="h-4 w-4" />Request a withdrawal</BigButton>}
       <SectionTitle>Requests</SectionTitle>
       {!data ? <Skel /> : !data.withdrawals.length ? <Empty icon={<FileText className="h-7 w-7" />} title="No requests yet" text="Every withdrawal needs approval from the group's officers and then MonieKing, and members are told at each step." /> :
-        data.withdrawals.map((w) => <WithdrawalCard key={w.id} w={w} mine={w.requested_by === me?.id} officer={officer} admin={d.my_role === 'admin'} open={open === w.id} onToggle={() => setOpen(open === w.id ? null : w.id)} />)}
+        <>{data.withdrawals.slice(0, wcap.shown).map((w) => <WithdrawalCard key={w.id} w={w} mine={w.requested_by === me?.id} officer={officer} admin={d.my_role === 'admin'} open={open === w.id} onToggle={() => setOpen(open === w.id ? null : w.id)} />)}<MoreButton cap={wcap} /></>}
       {officer && (<><SectionTitle right={<button className="text-xs font-bold text-green-700 underline" onClick={() => setAcct(true)}>Add account</button>}>Payout accounts</SectionTitle><Accounts id={id} /></>)}
       <RequestSheet open={req} onClose={() => setReq(false)} id={id} />
       <AccountSheet open={acct} onClose={() => setAcct(false)} id={id} />
@@ -229,46 +235,65 @@ function Money({ d, id }: { d: Dashboard; id: string }) {
 function WithdrawalCard({ w, mine, officer, admin, open, onToggle }: { w: Withdrawal; mine: boolean; officer: boolean; admin: boolean; open: boolean; onToggle: () => void }) {
   const t = STATUS[w.status] ?? { tone: 'grey' as const, label: w.status }
   const { data: det } = useGQ<WithdrawalDetail>('wdd', `/groups/withdrawals/${w.id}`, undefined, open)
-  const [sheet, setSheet] = useState<null | 'reject' | 'cancel' | 'dispute'>(null)
+  const [mode, setMode] = useState<null | 'approve' | 'reject' | 'cancel' | 'confirm' | 'dispute'>(null)
   const [reason, setReason] = useState('')
-  const done = () => { setSheet(null); setReason('') }
-  const approve = useGAction((a: { approve: boolean; reason?: string }) => post(`/groups/withdrawals/${w.id}/approve`, a), { success: 'Recorded', onSuccess: done })
-  const cancel = useGAction(() => post(`/groups/withdrawals/${w.id}/cancel`, { reason }), { success: 'Cancelled', onSuccess: done })
-  const confirm = useGAction(() => post(`/groups/withdrawals/${w.id}/confirm`), { success: 'Thank you. Receipt confirmed.' })
-  const dispute = useGAction(() => post(`/groups/withdrawals/${w.id}/dispute`, { reason }), { success: 'Dispute sent to MonieKing', onSuccess: done })
+  const back = () => { setMode(null); setReason('') }
+  const finish = () => { setMode(null); setReason(''); onToggle() }
+  const approve = useGAction((a: { approve: boolean; reason?: string }) => post(`/groups/withdrawals/${w.id}/approve`, a), { success: 'Recorded', onSuccess: finish })
+  const cancel = useGAction(() => post(`/groups/withdrawals/${w.id}/cancel`, { reason }), { success: 'Cancelled', onSuccess: finish })
+  const confirm = useGAction(() => post(`/groups/withdrawals/${w.id}/confirm`), { success: 'Thank you. Receipt confirmed.', onSuccess: finish })
+  const dispute = useGAction(() => post(`/groups/withdrawals/${w.id}/dispute`, { reason }), { success: 'Dispute sent to MonieKing', onSuccess: finish })
+  const votes = det?.approvals ?? []
+  const cap = useCap(votes.length, 6)
+  const canVote = officer && w.status === 'pending_group_approval' && !mine
+  const canCancel = (mine || admin) && ['pending_group_approval', 'awaiting_monieking_approval', 'approved'].includes(w.status)
+  const canConfirm = officer && w.status === 'paid_awaiting_confirmation'
+  const btn = 'rounded-full px-4 py-2 text-xs font-extrabold'
   return (
-    <Card onClick={onToggle}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0"><p className="text-xs font-semibold text-green-500 dark:text-night-300">{KIND[w.kind]} · {w.ref_no} · {dShort(w.created_at)}</p><p className="text-lg font-extrabold text-green-900 dark:text-white">{formatNaira(w.amount_kobo)}</p><p className="truncate text-xs text-green-700 dark:text-night-200">{w.purpose}</p></div>
-        <Pill tone={t.tone}>{t.label}</Pill>
-      </div>
-      <p className="mt-1 text-xs text-green-700 dark:text-night-200">Charge {bpsText(w.fee_bps)} = {formatNaira(w.fee_kobo)} · paid out {formatNaira(w.net_kobo)}{w.beneficiary ? ` to ${w.beneficiary.account_name} (${w.beneficiary.account_masked})` : w.destination === 'wallet' ? ' to the member\'s wallet' : ''}</p>
-      {w.exception_status === 'pending' && <p className="mt-1 rounded-lg bg-amber-50 p-2 text-[11px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">Above the daily limit: waiting for MonieKing to approve an exception.</p>}
-      {open && det && (
-        <div className="mt-3 space-y-2 border-t border-green-100 pt-3 text-xs text-green-800 dark:border-night-500 dark:text-night-100" onClick={(e) => e.stopPropagation()}>
-          <p className="font-bold">Group approvals {det.approvals.filter((a) => a.stage === 'group' && a.round === det.round && a.decision === 'approve').length} of {w.group_approvals_required}{w.directors_required ? ` · MonieKing approvals needed: ${w.directors_required}` : ''}</p>
-          {det.approvals.map((a, i) => <p key={i}>{a.approver}: {a.decision === 'approve' ? 'approved' : `rejected (${a.reason})`}</p>)}
-          {w.bank_reference && <p>Bank reference: <b>{w.bank_reference}</b></p>}
-          {det.proof_ref && /^https?:/.test(det.proof_ref) && <a className="font-bold underline" href={det.proof_ref} target="_blank" rel="noreferrer">View the transfer receipt</a>}
+    <>
+      <Card onClick={onToggle}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0"><p className="text-xs font-semibold text-green-500 dark:text-night-300">{KIND[w.kind]} · {w.ref_no} · {dShort(w.created_at)}</p><p className="text-lg font-extrabold text-green-900 dark:text-white">{formatNaira(w.amount_kobo)}</p><p className="truncate text-xs text-green-700 dark:text-night-200">{w.purpose}</p></div>
+          <Pill tone={t.tone}>{t.label}</Pill>
+        </div>
+        <p className="mt-1 text-xs text-green-700 dark:text-night-200">Paid out {formatNaira(w.net_kobo)}{w.beneficiary ? ` to ${w.beneficiary.account_name}` : w.destination === 'wallet' ? " to the member's wallet" : ''}</p>
+        {(canVote || canConfirm) && <p className="mt-1 text-[11px] font-bold text-amber-700">Needs your decision · tap to open</p>}
+      </Card>
+
+      <Sheet open={open && !mode} onClose={onToggle} title={`${KIND[w.kind]} ${w.ref_no}`}>
+        <div className="space-y-3 text-xs text-green-800 dark:text-night-100">
+          <div><p className="text-2xl font-extrabold text-green-900 dark:text-white">{formatNaira(w.amount_kobo)}</p><p>{w.purpose}</p><div className="mt-1"><Pill tone={t.tone}>{t.label}</Pill></div></div>
+          <p>Charge {bpsText(w.fee_bps)} = {formatNaira(w.fee_kobo)} · paid out <b>{formatNaira(w.net_kobo)}</b>{w.beneficiary ? ` to ${w.beneficiary.account_name} (${w.beneficiary.account_masked})` : ''}</p>
+          {w.exception_status === 'pending' && <p className="rounded-lg bg-amber-50 p-2 text-[11px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">Above the daily limit: waiting for MonieKing to approve an exception.</p>}
+          {!det ? <Skel h="h-16" /> : <>
+            <p className="font-bold">Group approvals {votes.filter((a) => a.stage === 'group' && a.round === det.round && a.decision === 'approve').length} of {w.group_approvals_required}{w.directors_required ? ` · MonieKing approvals needed: ${w.directors_required}` : ''}</p>
+            <div className="space-y-1">{votes.slice(0, cap.shown).map((a, i) => <p key={i}>{a.approver}: {a.decision === 'approve' ? 'approved' : `rejected (${a.reason})`}</p>)}<MoreButton cap={cap} /></div>
+            {w.bank_reference && <p>Bank reference: <b>{w.bank_reference}</b></p>}
+            {det.proof_ref && /^https?:/.test(det.proof_ref) && <a className="font-bold underline" href={det.proof_ref} target="_blank" rel="noreferrer">View the transfer receipt</a>}
+          </>}
           {w.closed_reason && <p className="text-red-700">{w.closed_reason}</p>}
           <div className="flex flex-wrap gap-2 pt-1">
-            {officer && w.status === 'pending_group_approval' && !mine && (<>
-              <button className="rounded-full bg-green-700 px-4 py-1.5 font-extrabold text-white" onClick={() => approve.mutate({ approve: true })}>Approve</button>
-              <button className="rounded-full border border-red-300 px-4 py-1.5 font-extrabold text-red-700" onClick={() => setSheet('reject')}>Reject</button></>)}
-            {(mine || admin) && ['pending_group_approval', 'awaiting_monieking_approval', 'approved'].includes(w.status) && <button className="rounded-full border border-green-300 px-4 py-1.5 font-extrabold" onClick={() => setSheet('cancel')}>Cancel</button>}
-            {officer && w.status === 'paid_awaiting_confirmation' && (<>
-              <button className="rounded-full bg-green-700 px-4 py-1.5 font-extrabold text-white" onClick={() => confirm.mutate(undefined)}>Money arrived: confirm</button>
-              <button className="rounded-full border border-red-300 px-4 py-1.5 font-extrabold text-red-700" onClick={() => setSheet('dispute')}>It did not arrive</button></>)}
+            {canVote && (<><button className={`${btn} bg-green-700 text-white`} onClick={() => setMode('approve')}>Approve</button><button className={`${btn} border border-red-300 text-red-700`} onClick={() => setMode('reject')}>Reject</button></>)}
+            {canConfirm && (<><button className={`${btn} bg-green-700 text-white`} onClick={() => setMode('confirm')}>Money arrived: confirm</button><button className={`${btn} border border-red-300 text-red-700`} onClick={() => setMode('dispute')}>It did not arrive</button></>)}
+            {canCancel && <button className={`${btn} border border-green-300`} onClick={() => setMode('cancel')}>Cancel request</button>}
           </div>
-        </div>)}
-      <Sheet open={sheet !== null} onClose={done} title={sheet === 'reject' ? 'Reject this request' : sheet === 'cancel' ? 'Cancel this request' : 'Raise a dispute'}>
-        <div className="space-y-3" onClick={(e) => e.stopPropagation()}>
-          <Field label="Reason"><textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} className={inputCls} /></Field>
-          <BigButton tone="red" disabled={reason.trim().length < 3} loading={approve.isPending || cancel.isPending || dispute.isPending}
-            onClick={() => (sheet === 'reject' ? approve.mutate({ approve: false, reason }) : sheet === 'cancel' ? cancel.mutate(undefined) : dispute.mutate(undefined))}>Send</BigButton>
         </div>
       </Sheet>
-    </Card>
+
+      <ActionSheet open={mode === 'approve'} onClose={back} title="Approve this request?" tone="green" confirm="Yes, approve" busy={approve.isPending} error={approve.error}
+        intro={<>You are approving <b>{formatNaira(w.amount_kobo)}</b> for “{w.purpose}”. You will be asked for your PIN or password. This vote cannot be changed afterwards.</>}
+        onConfirm={() => approve.mutate({ approve: true })} />
+      <ActionSheet open={mode === 'reject' || mode === 'cancel' || mode === 'dispute'} onClose={back} tone="red" busy={approve.isPending || cancel.isPending || dispute.isPending}
+        error={mode === 'reject' ? approve.error : mode === 'cancel' ? cancel.error : dispute.error}
+        title={mode === 'reject' ? 'Reject this request' : mode === 'cancel' ? 'Cancel this request' : 'Raise a dispute'}
+        intro={mode === 'reject' ? 'The requester and the group are told why. Give a clear reason.' : mode === 'cancel' ? 'The money held for this request goes back to the group.' : 'MonieKing will investigate the payment. Say what you found.'}
+        confirm={mode === 'reject' ? 'Reject request' : mode === 'cancel' ? 'Cancel request' : 'Send dispute'} disabled={reason.trim().length < 3}
+        onConfirm={() => (mode === 'reject' ? approve.mutate({ approve: false, reason }) : mode === 'cancel' ? cancel.mutate(undefined) : dispute.mutate(undefined))}>
+        <Field label="Reason"><textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} className={inputCls} /></Field>
+      </ActionSheet>
+      <ActionSheet open={mode === 'confirm'} onClose={back} title="Did the money arrive?" confirm="Yes, it arrived" busy={confirm.isPending} error={confirm.error}
+        intro={<>Only confirm once <b>{formatNaira(w.net_kobo)}</b> is really in the account. This closes the request.</>} onConfirm={() => confirm.mutate(undefined)} />
+    </>
   )
 }
 

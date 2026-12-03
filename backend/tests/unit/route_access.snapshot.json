@@ -499,6 +499,7 @@
   "POST /api/v1/groups/{group_id}/exit": "ANY LOGIN",
   "POST /api/v1/groups/{group_id}/invites": "ANY LOGIN",
   "POST /api/v1/groups/{group_id}/members/{user_id}/role": "ANY LOGIN",
+  "POST /api/v1/groups/{group_id}/remind": "ANY LOGIN",
   "POST /api/v1/groups/{group_id}/members/{user_id}/status": "ANY LOGIN",
   "POST /api/v1/groups/{group_id}/pay": "ANY LOGIN",
   "POST /api/v1/groups/{group_id}/pay/quote": "ANY LOGIN",

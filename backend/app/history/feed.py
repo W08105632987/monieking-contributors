@@ -67,6 +67,27 @@ def verification_item(row: object) -> dict:
     }
 
 
+def group_payment_item(p, group_name: str) -> dict:
+    status = {"completed": "completed", "reversed": "reversed", "failed": "failed"}.get(_v(p.status), "pending")
+    return {"key": f"group:{p.id}", "source": "group", "id": str(p.id), "title": f"Group contribution · {group_name}", "category": "group",
+            "status": status, "amount_kobo": p.wallet_debit_kobo or 0, "created_at": _iso(p.created_at),
+            "detail": "Test money: no real wallet was charged." if getattr(p, "is_test", False) else None}
+
+
+def withdrawal_item(w) -> dict:
+    status = {"paid": "completed", "rejected": "failed"}.get(_v(w.status), "pending")
+    return {"key": f"withdrawal:{w.id}", "source": "withdrawal", "id": str(w.id), "title": "Withdrawal to bank", "category": "withdrawal",
+            "status": status, "amount_kobo": w.requested_amount_kobo or 0, "created_at": _iso(w.requested_at),
+            "detail": (w.rejection_reason if status == "failed" else f"{w.bank_name} · {w.account_name}")}
+
+
+def coop_withdrawal_item(w) -> dict:
+    status = {"paid": "completed", "rejected": "failed", "cancelled": "failed"}.get(w.status, "pending")
+    return {"key": f"coop:{w.id}", "source": "coop", "id": str(w.id), "title": "Cooperative withdrawal", "category": "coop",
+            "status": status, "amount_kobo": w.amount_kobo or 0, "created_at": _iso(w.created_at),
+            "detail": (w.reason if status == "failed" else None)}
+
+
 def merge(items: list[dict], limit: int) -> list[dict]:
     return sorted(items, key=lambda i: i["created_at"], reverse=True)[:limit]
 
