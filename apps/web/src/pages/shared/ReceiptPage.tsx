@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Download, Share2, Image as ImageIcon, FileText, ShieldCheck } from 'lucide-react'
 import { api } from '@/lib/api'
+import toast from '@/lib/notify'
+import { deliverFile, prepareReceipt } from '@/lib/exportReceipt'
 import { formatNaira, formatDateTime, cn } from '@/lib/utils'
 import { AppLogo } from '@/components/ui/AppLogo'
 import { FallbackError } from '@/components/ui/FallbackError'
@@ -57,69 +59,36 @@ export default function ReceiptPage() {
     enabled: !!id,
   })
 
-  async function captureCanvas() {
-    if (!receiptRef.current) return null
-    const html2canvas = (await import('html2canvas')).default
-    return html2canvas(receiptRef.current, {
-      backgroundColor: '#ffffff',
-      scale: 2, // crisp on retina screens and when zoomed into the PDF
-      useCORS: true,
-    })
-  }
+  const baseName = `MonieKing-Receipt-${data?.verification_code ?? id}`
 
-  async function handleShareImage() {
-    setExporting('image')
+  // Draw the receipt (and its PDF) while the person is reading it, so the share sheet can open the instant they tap.
+  useEffect(() => {
+    if (!data || !receiptRef.current) return
+    const node = receiptRef.current
+    const timer = window.setTimeout(() => {
+      void prepareReceipt(node, baseName, '#ffffff').then((r) => { if (r) void r.pdf(210).catch(() => undefined) })
+    }, 700)
+    return () => window.clearTimeout(timer)
+  }, [data, baseName])
+
+  async function deliver(kind: 'image' | 'pdf') {
+    if (!receiptRef.current || exporting) return
+    setExporting(kind)
     try {
-      const canvas = await captureCanvas()
-      if (!canvas) return
-      canvas.toBlob(async (blob) => {
-        if (!blob) return
-        const file = new File([blob], `MonieKing-Receipt-${data?.verification_code}.png`, { type: 'image/png' })
-        if (navigator.share && navigator.canShare?.({ files: [file] })) {
-          await navigator.share({ files: [file], title: 'MonieKing Receipt' })
-        } else {
-          const url = URL.createObjectURL(blob)
-          const a = document.createElement('a')
-          a.href = url
-          a.download = file.name
-          a.click()
-          URL.revokeObjectURL(url)
-        }
-      }, 'image/png')
+      const ready = await prepareReceipt(receiptRef.current, baseName, '#ffffff')
+      if (!ready) { toast.error('Could not prepare the receipt. Please try again.'); return }
+      const file = kind === 'image' ? ready.png : await ready.pdf(210)
+      const outcome = await deliverFile(file)
+      if (outcome === 'retry') toast.success('Your receipt is ready. Tap the button once more to share.')
+      else if (outcome === 'saved') toast.success('Receipt saved to your device')
+    } catch {
+      toast.error('Could not share the receipt. Please try again.')
     } finally {
       setExporting(null)
     }
   }
-
-  async function handleSharePdf() {
-    setExporting('pdf')
-    try {
-      const canvas = await captureCanvas()
-      if (!canvas) return
-      const { jsPDF } = await import('jspdf')
-      const imgData = canvas.toDataURL('image/png')
-      // A4-proportioned single page sized to the captured receipt's
-      // own aspect ratio, so the receipt isn't awkwardly letterboxed.
-      const pdfWidth = 210
-      const pdfHeight = (canvas.height * pdfWidth) / canvas.width
-      const pdf = new jsPDF({ unit: 'mm', format: [pdfWidth, pdfHeight] })
-      pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight)
-      const blob = pdf.output('blob')
-      const file = new File([blob], `MonieKing-Receipt-${data?.verification_code}.pdf`, { type: 'application/pdf' })
-      if (navigator.share && navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: 'MonieKing Receipt' })
-      } else {
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement('a')
-        a.href = url
-        a.download = file.name
-        a.click()
-        URL.revokeObjectURL(url)
-      }
-    } finally {
-      setExporting(null)
-    }
-  }
+  const handleShareImage = () => deliver('image')
+  const handleSharePdf = () => deliver('pdf')
 
   return (
     <div className="min-h-dvh flex flex-col bg-green-50 dark:bg-night-800">

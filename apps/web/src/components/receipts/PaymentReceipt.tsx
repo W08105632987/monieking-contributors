@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { X, CheckCircle2, XCircle, Clock, Share2, Download, Copy, ChevronDown } from 'lucide-react'
 import toast from '@/lib/notify'
 import { formatNaira } from '@/lib/utils'
-import { exportReceiptAsPng, exportReceiptAsPdf, shareReceipt } from '@/lib/exportReceipt'
+import { exportReceiptAsPng, exportReceiptAsPdf, prepareReceipt, shareReceipt } from '@/lib/exportReceipt'
 import { cn } from '@/lib/utils'
 import { AppLogo } from '@/components/ui/AppLogo'
 import { BillerLogo } from '@/components/billers/BillerLogo'
@@ -66,12 +66,21 @@ export function PaymentReceipt(props: PaymentReceiptProps) {
   const StatusIcon = meta.icon
   const filenameSafe = `MonieKing Receipt ${reference}`
 
+  // Draw the receipt while the person is still reading it, so Share can open instantly when they tap.
+  useEffect(() => {
+    if (!open || !ready || !receiptRef.current) return
+    const node = receiptRef.current
+    const t = window.setTimeout(() => { void prepareReceipt(node, filenameSafe) }, 400)
+    return () => window.clearTimeout(t)
+  }, [open, ready, filenameSafe, status])
+
   async function handleShare() {
     if (!receiptRef.current || busy) return
     setBusy(true)
     try {
       const result = await shareReceipt(receiptRef.current, filenameSafe)
-      if (result === 'downloaded') toast.success('Receipt saved — sharing isn\'t supported on this browser')
+      if (result === 'downloaded') toast.success('Receipt saved to your device')
+      else if (result === 'retry') toast.success('Your receipt is ready. Tap Share once more.')
     } catch {
       toast.error('Could not share receipt. Try downloading instead.')
     } finally {
