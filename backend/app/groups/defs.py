@@ -29,6 +29,7 @@ DEFS: list[Def] = [
         "OFF = test money only: no real wallet is touched and nothing enters the real money position. Groups made in test mode stay test groups."),
     Def("pilot_only", "Rollout", "Pilot only", "bool", "true", "When on, only people on the pilot list can create groups, and the number of groups is capped."),
     Def("max_pilot_groups", "Rollout", "Pilot groups allowed", "int", "10", "Most groups that may exist while the pilot is on.", 1, 100000),
+    Def("test_clock_offset_days", "Testing", "Practice clock (days ahead)", "int", "0", "Practice tool only, moved from the Pilot tab. Ignored the moment real money is on.", 0, 3650),
     Def("rotation_enabled", "Rollout", "Rotational groups", "bool", "false", "Built but switched off. Enable only after pilot testing and board approval."),
     # ── group limits ──
     Def("max_members", "Group limits", "Most members in a group", "int", "50", "Pilot limit. Applies to every group.", 2, 1000),

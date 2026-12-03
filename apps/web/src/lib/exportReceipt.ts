@@ -51,37 +51,95 @@ export async function exportReceiptAsPdf(node: HTMLElement, filename: string): P
 }
 
 /**
- * Web Share API where supported (mobile browsers, installed PWA) — shares
- * the receipt as an actual image file, not just a text link, so it drops
- * straight into WhatsApp/Instagram the way a real receipt screenshot
- * would. Falls back to a plain PNG download when navigator.share (or
- * file-sharing support specifically) isn't available — most desktop
- * browsers as of this writing.
+ * WHY RECEIPTS FAILED TO SHARE: browsers only open the share sheet within a few seconds of the tap. Drawing the receipt takes
+ * longer than that on a phone, so by the time we called navigator.share() the tap had expired and the browser refused.
+ * The fix is to draw the receipt BEFORE the tap (while the person is looking at it), keep it, and share instantly on the tap.
+ * If the tap still expires, we say "ready, tap again" and the second tap is instant, instead of showing an error.
  */
-export async function shareReceipt(node: HTMLElement, filename: string): Promise<'shared' | 'downloaded'> {
-  const canvas = await captureNode(node)
-  const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 1.0))
-  if (!blob) throw new Error('Could not generate receipt image')
+export interface PreparedReceipt {
+  canvas: HTMLCanvasElement
+  png: File
+  /** The PDF, built once per width and kept. */
+  pdf: (widthMm: number) => Promise<File>
+}
 
-  const file = new File([blob], `${filename}.png`, { type: 'image/png' })
+const prepared = new WeakMap<HTMLElement, { key: string; p: Promise<PreparedReceipt | null> }>()
 
-  if (navigator.share && navigator.canShare?.({ files: [file] })) {
+/** Draws the receipt once and keeps it. Asking again for an unchanged receipt returns the same result; a changed receipt (status moved on) is drawn again. */
+export function prepareReceipt(node: HTMLElement, base: string, background: string | null = null): Promise<PreparedReceipt | null> {
+  const key = `${base}|${background}|${node.innerText}`
+  const hit = prepared.get(node)
+  if (hit && hit.key === key) return hit.p
+  const p = (async (): Promise<PreparedReceipt | null> => {
     try {
-      await navigator.share({ files: [file], title: 'MonieKing Receipt' })
+      try { await document.fonts?.ready } catch { /* older browsers */ }
+      const html2canvas = (await import('html2canvas')).default
+      const canvas = await html2canvas(node, { scale: 2, backgroundColor: background, useCORS: true })
+      const blob: Blob | null = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png', 1.0))
+      if (!blob) return null
+      const pdfs = new Map<number, Promise<File>>()
+      return {
+        canvas,
+        png: new File([blob], `${base}.png`, { type: 'image/png' }),
+        pdf: (widthMm: number) => {
+          if (!pdfs.has(widthMm)) pdfs.set(widthMm, (async () => {
+            const { jsPDF } = await import('jspdf')
+            const heightMm = (canvas.height / canvas.width) * widthMm
+            const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [widthMm, heightMm] })
+            doc.addImage(canvas.toDataURL('image/png', 1.0), 'PNG', 0, 0, widthMm, heightMm)
+            return new File([doc.output('blob')], `${base}.pdf`, { type: 'application/pdf' })
+          })())
+          return pdfs.get(widthMm)!
+        },
+      }
+    } catch {
+      return null
+    }
+  })()
+  prepared.set(node, { key, p })
+  p.then((r) => { if (!r && prepared.get(node)?.p === p) prepared.delete(node) })   // a failed attempt is never remembered
+  return p
+}
+
+export function saveFile(file: File): void {
+  const url = URL.createObjectURL(file)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = file.name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+/**
+ * shared    the native share sheet took it
+ * cancelled the person closed the share sheet (not an error)
+ * retry     the browser refused because the tap was too old; the file is ready, so one more tap will work instantly
+ * saved     this browser cannot share files, so the file was saved to the device instead
+ */
+export type ShareOutcome = 'shared' | 'cancelled' | 'retry' | 'saved'
+
+export async function deliverFile(file: File, title = 'MonieKing Receipt'): Promise<ShareOutcome> {
+  if (typeof navigator.share === 'function' && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title })
       return 'shared'
     } catch (err) {
-      // User cancelled the native share sheet — not an error, just no-op.
-      if ((err as Error)?.name === 'AbortError') return 'downloaded'
-      throw err
+      const name = (err as Error)?.name
+      if (name === 'AbortError') return 'cancelled'
+      if (name === 'NotAllowedError') return 'retry'
+      // anything else: fall through and save it, so the person still gets their receipt
     }
   }
+  saveFile(file)
+  return 'saved'
+}
 
-  // Fallback: trigger a download so there's still SOME way to get the
-  // receipt out of the browser on platforms without file-sharing support.
-  const link = document.createElement('a')
-  link.download = `${filename}.png`
-  link.href = URL.createObjectURL(blob)
-  link.click()
-  URL.revokeObjectURL(link.href)
-  return 'downloaded'
+/** Share the receipt as an image. Returns what happened so the caller can say the right thing. */
+export async function shareReceipt(node: HTMLElement, filename: string): Promise<'shared' | 'downloaded' | 'cancelled' | 'retry'> {
+  const ready = await prepareReceipt(node, filename)
+  if (!ready) throw new Error('Could not generate receipt image')
+  const out = await deliverFile(ready.png)
+  return out === 'saved' ? 'downloaded' : out
 }

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { FastForward, RotateCcw } from 'lucide-react'
 import { formatNaira } from '@/lib/utils'
 import { useAuthStore } from '@/store/auth.store'
 import { uploadDocument } from '@/lib/uploadDocument'
@@ -50,6 +51,41 @@ function Pilot() {
       {!data ? <Skel /> : !data.users.length ? <Empty icon={<span className="text-2xl">👥</span>} title="Nobody yet" text="Search above and add the customers who should test Groups." /> : data.users.map((u) => (
         <Card key={u.user_id} className="!p-3"><div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="truncate text-sm font-extrabold">{u.name}</p><p className="text-[11px] text-green-600">{u.phone}</p></div>
           <button className="rounded-full border border-red-300 px-3 py-1 text-xs font-bold text-red-700" disabled={remove.isPending} onClick={() => remove.mutate(u.user_id)}>Remove</button></div></Card>))}
+      <PracticeTools />
+    </div>
+  )
+}
+
+/* ───────────── practice tools: move the clock and clear the practice data (test money only, refuses when anything is real) ───────────── */
+function PracticeTools() {
+  const { data: st } = useGQ<any>('pilot-tools', `${A}/pilot-tools`)
+  const [days, setDays] = useState(7)
+  const [txt, setTxt] = useState('')
+  const adv = useGAction((d: number) => post(`${A}/pilot-tools/advance`, { days: d }), {
+    onSuccess: (r: any) => toast.success(`Clock moved. It is now ${r.practice_date}. ${r.jobs?.reminders ?? 0} reminder(s), ${r.jobs?.auto_paid ?? 0} automatic payment(s).`),
+  })
+  const reset = useGAction(() => post(`${A}/pilot-tools/reset`, { confirm: txt }), { success: 'Practice data cleared', onSuccess: () => setTxt('') })
+  if (!st) return <Skel />
+  if (!st.available) return (
+    <Card><p className="font-extrabold text-green-900 dark:text-white">Practice tools are locked</p>
+      <p className="mt-1 text-sm text-green-700 dark:text-night-200">They only work while every group uses test money. {(st.blocked_because ?? []).join(' ')}</p></Card>
+  )
+  return (
+    <div className="space-y-3">
+      <SectionTitle>Practice tools (test money only)</SectionTitle>
+      <Card>
+        <p className="font-extrabold text-green-900 dark:text-white">Time travel</p>
+        <p className="mt-1 text-sm text-green-700 dark:text-night-200">Move the Groups clock forward to test due dates, late payments, reminders and automatic payments. It affects every tester. Today in Groups: <b>{st.practice_date}</b> ({st.offset_days} day{st.offset_days === 1 ? '' : 's'} ahead).</p>
+        <div className="mt-3 flex flex-wrap gap-2">{[1, 7, 14, 30, 90].map((d) => <button key={d} onClick={() => setDays(d)} className={`rounded-full px-3 py-1.5 text-sm font-bold ${days === d ? 'bg-green-700 text-white' : 'border border-green-200 text-green-800 dark:border-night-400 dark:text-night-100'}`}>+{d}d</button>)}</div>
+        <div className="mt-3"><BigButton tone="amber" loading={adv.isPending} onClick={() => adv.mutate(days)}><FastForward className="h-4 w-4" />Move forward {days} day{days > 1 ? 's' : ''}</BigButton></div>
+        <p className="mt-2 text-[11px] text-green-600 dark:text-night-300">The clock only moves forward. Clearing the practice data puts it back to today.</p>
+      </Card>
+      <Card>
+        <p className="font-extrabold text-green-900 dark:text-white">Clear all practice data</p>
+        <p className="mt-1 text-sm text-green-700 dark:text-night-200">Deletes every practice group and everything inside them: members, plans, payments, withdrawals, ledgers and notes ({st.counts.groups} group{st.counts.groups === 1 ? '' : 's'}, {st.counts.members} member{st.counts.members === 1 ? '' : 's'} now). The rules, the pilot tester list, staff roles and SMS choices are kept. It refuses if any real money exists.</p>
+        <input value={txt} onChange={(e) => setTxt(e.target.value)} placeholder="Type RESET" className="mt-3 w-full rounded-xl border border-green-200 bg-white px-3 py-3 text-sm dark:border-night-400 dark:bg-night-800 dark:text-white" />
+        <div className="mt-2"><BigButton tone="red" disabled={txt !== 'RESET'} loading={reset.isPending} onClick={() => reset.mutate(undefined)}><RotateCcw className="h-4 w-4" />Clear everything</BigButton></div>
+      </Card>
     </div>
   )
 }

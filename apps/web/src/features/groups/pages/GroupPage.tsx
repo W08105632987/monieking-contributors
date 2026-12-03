@@ -7,6 +7,7 @@ import { downloadFromApi } from '@/lib/download'
 import { uploadDocument } from '@/lib/uploadDocument'
 import toast from '@/lib/notify'
 import { BankPickerModal, type Bank } from '@/components/settings/BankPickerModal'
+import { PaymentSuccess } from '@/components/ui/PaymentSuccess'
 import { newKey } from '../../coop/auth'
 import { FREQ, STATUS, bpsText, post, postIdem, put, useGAction, useGQ, useGroupsConfig, KIND,
   type Beneficiary, type Dashboard, type ExitQuote, type MemberRow, type PlanChange, type PreviewOut, type Quote, type Readiness, type Receipt, type Warning, type Withdrawal, type WithdrawalDetail } from '../api'
@@ -103,13 +104,17 @@ function PaySheet({ open, onClose, id }: { open: boolean; onClose: () => void; i
   return (
     <Sheet open={open} onClose={close} title={done ? 'Payment received' : 'Pay into the group'}>
       {done ? (
-        <div className="space-y-3">
-          <Card><Stat label="Paid" value={formatNaira(done.amount_kobo)} sub={`Reference ${done.reference}`} />
-            {done.applied.map((a, i) => <p key={i} className="mt-1 text-xs text-green-700 dark:text-night-200">Cycle {a.cycle_no} (due {a.due_date}): {formatNaira(a.amount_kobo)} → {a.now === 'paid' ? 'fully paid' : a.now}</p>)}
-            {done.carried_forward_kobo > 0 && <p className="mt-1 text-xs text-green-700 dark:text-night-200">{formatNaira(done.carried_forward_kobo)} carried to your next payment</p>}
-            {done.is_test && <p className="mt-2 text-[11px] font-bold text-amber-700">Test money: nothing left your wallet.</p>}</Card>
+        <PaymentSuccess title="Payment received" amountKobo={done.amount_kobo} reference={done.reference}
+          rows={[
+            ...done.applied.map((a) => ({ label: `Payment ${a.cycle_no} · due ${a.due_date}`, value: `${formatNaira(a.amount_kobo)} · ${a.now === 'paid' ? 'fully paid' : a.now.replace(/_/g, ' ')}` })),
+            ...(done.carried_forward_kobo > 0 ? [{ label: 'Carried to your next payment', value: formatNaira(done.carried_forward_kobo) }] : []),
+            ...(done.fee_kobo > 0 ? [{ label: 'Charge', value: formatNaira(done.fee_kobo) }] : []),
+            { label: 'Left your wallet', value: formatNaira(done.wallet_debit_kobo) },
+            { label: `${done.group} now holds`, value: formatNaira(done.group_balance_kobo), strong: true },
+          ]}
+          testNote={done.is_test ? 'Test money: nothing left your real wallet.' : undefined}>
           <BigButton onClick={close}>Done</BigButton>
-        </div>
+        </PaymentSuccess>
       ) : (
         <div className="space-y-3">
           <Field label="Amount"><MoneyInput value={amt} onChange={(v) => { setAmt(v); setQuote(null) }} autoFocus /></Field>
@@ -136,7 +141,8 @@ function StatementSheet({ open, onClose, id, name }: { open: boolean; onClose: (
         <Card className="!p-3"><div className="grid grid-cols-2 gap-3"><Stat label="I have paid in" value={formatNaira(data.total_contributed_kobo)} /><Stat label="I still owe" value={formatNaira(data.outstanding_kobo)} /></div></Card>
         <div className="max-h-64 space-y-1 overflow-y-auto">{data.entries.length ? data.entries.map((e, i) => (
           <div key={i} className="flex justify-between rounded-lg bg-white px-3 py-2 text-xs dark:bg-night-700"><span>{dShort(e.at)} · {e.type.replace(/_/g, ' ')}</span><b className={e.amount_kobo < 0 ? 'text-red-600' : 'text-green-700'}>{formatNaira(e.amount_kobo)}</b></div>)) : <p className="text-xs text-green-600">Nothing yet.</p>}</div>
-        <BigButton tone="ghost" onClick={() => downloadFromApi(`/groups/${id}/statement.csv`, `${name} - my statement.csv`, { label: 'Statement' })}><FileText className="h-4 w-4" />Download (free)</BigButton>
+        <BigButton onClick={() => downloadFromApi(`/groups/${id}/statement.pdf`, `${name} - my statement.pdf`, { label: 'Statement' })}><FileText className="h-4 w-4" />Download my statement (PDF)</BigButton>
+        <BigButton tone="ghost" onClick={() => downloadFromApi(`/groups/${id}/statement.csv`, `${name} - my statement.csv`, { label: 'Statement' })}>Spreadsheet version (CSV)</BigButton>
       </div>)}
     </Sheet>
   )

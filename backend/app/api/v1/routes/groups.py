@@ -4,7 +4,7 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Query
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -447,6 +447,15 @@ async def my_statement_csv(group_id: uuid.UUID, user: CurrentUser, db: AsyncSess
     st = await admin.member_statement(db, user, group_id)
     return PlainTextResponse(admin.to_csv(st["entries"], ["at", "type", "amount_kobo", "balance_after_kobo", "reference", "note"]),
                              headers={"Content-Disposition": f'attachment; filename="{st["group_no"]}-my-statement.csv"'})
+
+
+@router.get("/{group_id}/statement.pdf")
+async def my_statement_pdf(group_id: uuid.UUID, user: CurrentUser, db: AsyncSession = Depends(get_db)):
+    """The same statement, laid out as a PDF a member can keep or share. Free for every member."""
+    from app.groups import statement_pdf
+    st = await admin.member_statement(db, user, group_id)
+    return Response(statement_pdf.build_statement_pdf(st, is_test=bool(st.get("is_test"))), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{st["group_no"]}-my-statement.pdf"'})
 
 
 # ── payout accounts ────────────────────────────────────────────────────────────────────────────────

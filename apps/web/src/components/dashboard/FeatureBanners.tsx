@@ -2,7 +2,7 @@ import { Reveal } from '@/components/ui/Reveal'
 import { CoopBanner, useCoopBannerShown } from '@/features/coop/DashboardCard'
 import { GroupsBanner, useGroupsBannerShown } from '@/features/groups/DashboardCard'
 
-const SHADOW = 'drop-shadow-[0_6px_10px_rgba(20,83,45,0.14)]'
+const SHADOW = 'flex drop-shadow-[0_6px_10px_rgba(20,83,45,0.14)]'   // flex: the banner inside stretches to the taller of the two, so both are always the same height
 
 /**
  * The Cooperative and Groups banners under the wallet card.
@@ -17,7 +17,7 @@ export function FeatureBanners() {
     <Reveal show={coop || groups}>
       <div className="mb-4">
         {both ? (
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 items-stretch gap-3">
             <div className={SHADOW}><CoopBanner compact edge="left" /></div>
             <div className={SHADOW}><GroupsBanner compact edge="right" /></div>
           </div>

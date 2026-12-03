@@ -7,6 +7,7 @@ import { BigButton, Field, MoneyInput, Pill, Sheet, toKobo, pctText } from './ui
 import { postIdem, useCoopAction, useCoopStatus, type MemberSummary, type PublicRules } from './api'
 import { newKey, useAuthPrompt } from './auth'
 import { api } from '@/lib/api'
+import { PaymentSuccess } from '@/components/ui/PaymentSuccess'
 import { friendlyError } from '@/lib/errorText'
 
 export function ReliabilityBadge({ pct, has }: { pct: number | null; has: boolean }) {
@@ -21,15 +22,28 @@ export function TopUpSheet({ open, onClose }: { open: boolean; onClose: () => vo
   const live = st?.test_mode === false
   const stepUp = st?.rules?.step_up_required && st.rules.step_up_required !== 'off'
   const { ask, sheet } = useAuthPrompt()
+  const [done, setDone] = useState<{ amount: number; total: number | null } | null>(null)
   const m = useCoopAction(async (k: number) => {
     const auth = await ask(live || !!stepUp, 'pin')
     if (auth === null) throw new Error('Cancelled')
-    return postIdem('/coop/contributions', { amount_kobo: k, ...(auth ? { auth } : {}) }, newKey())
+    const r: any = await postIdem('/coop/contributions', { amount_kobo: k, ...(auth ? { auth } : {}) }, newKey())
+    return { ...r, __amount: k }
   }, {
-    success: live ? 'Contribution added' : 'Test contribution added', onSuccess: () => { setV(''); onClose() },
+    onSuccess: (r: any) => { setDone({ amount: r.__amount, total: typeof r?.contribution_kobo === 'number' ? r.contribution_kobo : null }); setV('') },
   })
+  const close = () => { setDone(null); setV(''); onClose() }
+  if (done) return (
+    <Sheet open={open} onClose={close} title="Contribution added">
+      <PaymentSuccess title="Added to your contribution" amountKobo={done.amount}
+        rows={[{ label: 'Added', value: formatNaira(done.amount) }, ...(done.total !== null ? [{ label: 'Your contribution is now', value: formatNaira(done.total), strong: true }] : [])]}
+        note="Your contribution grows your share of the cooperative and your loan limit."
+        testNote={live ? undefined : 'Test money: no real wallet was used.'}>
+        <BigButton onClick={close}>Done</BigButton>
+      </PaymentSuccess>
+    </Sheet>
+  )
   return (
-    <Sheet open={open} onClose={onClose} title={live ? 'Add to my contribution' : 'Add test contribution'}>
+    <Sheet open={open} onClose={close} title={live ? 'Add to my contribution' : 'Add test contribution'}>
       {sheet}
       <p className="mb-3 text-sm text-green-700 dark:text-night-200">{live ? 'This moves money from your MonieKing wallet into your cooperative contribution.' : 'This adds test money to your cooperative balance. No real wallet is used in the preview.'}</p>
       <Field label="Amount"><MoneyInput value={v} onChange={setV} autoFocus /></Field>

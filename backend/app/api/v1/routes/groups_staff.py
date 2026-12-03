@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.coop.safety import AuthBody
 from app.core.database import get_db
 from app.core.dependencies import DirectorOnly, DirectorOrAdmin
-from app.groups import admin, beneficiaries, ledger, service, settings_store, staff, treasury, withdrawals as W
+from app.groups import admin, beneficiaries, ledger, pilot_tools, service, settings_store, staff, treasury, withdrawals as W
 from app.groups.errors import GroupError
 from app.groups.models import MgBeneficiary, MgFlag, MgGroup, MgMember, MgPilotUser, MgSetting, MgSettingChange, MgStaffRole
 from app.groups.settings_store import Rules, load_rules
@@ -196,6 +196,8 @@ async def get_settings(user: DirectorOrAdmin, db: AsyncSession = Depends(get_db)
 
 @router.put("/settings/{key}")
 async def put_setting(key: str, body: SettingBody, user: DirectorOnly, db: AsyncSession = Depends(get_db)):
+    if key in settings_store.HIDDEN_KEYS:
+        raise GroupError("Use the Pilot tools for this one")
     return await settings_store.set_setting(db, key, body.value, user.id, body.reason, body.effective_on)
 
 
@@ -237,6 +239,29 @@ async def directors(user: DirectorOrAdmin, db: AsyncSession = Depends(get_db)):
 async def pilot_users(user: DirectorOrAdmin, db: AsyncSession = Depends(get_db)):
     rows = (await db.execute(select(MgPilotUser, User.full_name, User.phone_number).join(User, User.id == MgPilotUser.user_id))).all()
     return {"users": [{"user_id": str(p.user_id), "name": n, "phone": ph} for p, n, ph in rows]}
+
+
+class DaysBody(BaseModel):
+    days: int = Field(ge=1, le=pilot_tools.MAX_STEP_DAYS)
+
+
+class ResetBody(BaseModel):
+    confirm: str = Field(max_length=20)
+
+
+@router.get("/pilot-tools")
+async def pilot_tools_status(user: DirectorOnly, rules: Rules = R, db: AsyncSession = Depends(get_db)):
+    return await pilot_tools.status(db, rules)
+
+
+@router.post("/pilot-tools/advance")
+async def pilot_tools_advance(body: DaysBody, user: DirectorOnly, rules: Rules = R, db: AsyncSession = Depends(get_db)):
+    return await pilot_tools.advance(db, rules, user.id, body.days)
+
+
+@router.post("/pilot-tools/reset")
+async def pilot_tools_reset(body: ResetBody, user: DirectorOnly, rules: Rules = R, db: AsyncSession = Depends(get_db)):
+    return await pilot_tools.reset(db, rules, user.id, body.confirm)
 
 
 @router.get("/pilot-users/search")

@@ -12,6 +12,9 @@ from app.groups.defs import BY_KEY, DEFS, SettingError, parse, typed
 from app.groups.models import MgSetting, MgSettingChange
 
 
+HIDDEN_KEYS = ("test_clock_offset_days",)      # moved only through the Pilot tools, which check that no real money is involved
+
+
 class Rules:
     def __init__(self, stored: dict[str, str]):
         self._stored = stored
@@ -42,7 +45,11 @@ class Rules:
 
 async def load_rules(db: AsyncSession) -> Rules:
     rows = (await db.execute(select(MgSetting.key, MgSetting.value))).all()
-    return Rules({k: v for k, v in rows})
+    rules = Rules({k: v for k, v in rows})
+    # The practice clock only ever applies to test money. With real money on, Groups runs on the real calendar.
+    from app.groups import service
+    service.set_clock_offset(0 if rules.live else int(rules.get("test_clock_offset_days")))
+    return rules
 
 
 async def set_setting(db: AsyncSession, key: str, value: Any, actor_id: uuid.UUID, reason: str,
@@ -67,4 +74,4 @@ async def set_setting(db: AsyncSession, key: str, value: Any, actor_id: uuid.UUI
 async def describe(db: AsyncSession) -> list[dict]:
     rules = await load_rules(db)
     return [{"key": d.key, "section": d.section, "label": d.label, "kind": d.kind, "what": d.what, "choices": list(d.choices),
-             "min": d.min, "max": d.max, "default": d.default, "value": rules.raw(d.key)} for d in DEFS]
+             "min": d.min, "max": d.max, "default": d.default, "value": rules.raw(d.key)} for d in DEFS if d.key not in HIDDEN_KEYS]
