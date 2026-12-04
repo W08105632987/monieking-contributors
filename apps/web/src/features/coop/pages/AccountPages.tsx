@@ -90,7 +90,7 @@ export function ClosePage() {
     const auth = await ask(!!data?.step_up)
     if (auth === null) throw new Error('Cancelled')
     return postIdem('/coop/close', auth ? { auth } : {}, newKey())
-  }, { success: 'Your membership is closed', onSuccess: () => nav('/coop') })
+  }, { onSuccess: (r: any) => { if (r?.status === 'closing') { toast.success('Closing request sent. A director will pay your balance to your bank account, then your membership closes.'); nav('/coop/withdrawals') } else { toast.success('Your membership is closed and your balance was paid out. You can rejoin any time.'); nav('/coop') } } })
   return (
     <CoopPage title="Close my membership" back="/coop/me">
       {sheet}
@@ -104,7 +104,7 @@ export function ClosePage() {
           </Card>
           {data.blockers?.length > 0 && <Card className="mt-3 border-amber-300 bg-amber-50 dark:bg-amber-500/10">{data.blockers.map((x: string) => <p key={x} className="text-sm text-amber-900 dark:text-amber-200">• {x}</p>)}</Card>}
           <div className="mt-4 space-y-2">
-            <label className="flex gap-2 text-sm text-green-900 dark:text-white"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} className="mt-1" />I understand this closes my membership and pays my contribution out.</label>
+            <label className="flex gap-2 text-sm text-green-900 dark:text-white"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} className="mt-1" />I understand this closes my membership and pays out my balance (minus the closing charge). Until a director pays it, the request shows under Withdrawals.</label>
             <BigButton tone="red" disabled={!data.can_close || !sure} loading={run.isPending} onClick={() => run.mutate(undefined)}>Close my membership</BigButton>
           </div>
         </>)}

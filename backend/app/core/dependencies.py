@@ -230,6 +230,7 @@ OfficerOnly        = Annotated[User, Depends(require_role(UserRole.OFFICER))]
 DirectorOnly       = Annotated[User, Depends(require_role(UserRole.DIRECTOR))]
 AdminOnly          = Annotated[User, Depends(require_role(UserRole.ADMIN))]
 ServiceWorkerOnly  = Annotated[User, Depends(require_role(UserRole.SERVICE_WORKER))]
+ServiceBuyer       = Annotated[User, Depends(require_role(UserRole.CUSTOMER, UserRole.OFFICER, UserRole.SERVICE_WORKER))]   # may buy services for themselves
 CustomerOrOfficer  = Annotated[User, Depends(require_role(UserRole.CUSTOMER, UserRole.OFFICER))]
 DirectorOrAdmin    = Annotated[User, Depends(require_role(UserRole.DIRECTOR, UserRole.ADMIN))]
 DirectorOrWorker   = Annotated[User, Depends(require_role(UserRole.DIRECTOR, UserRole.SERVICE_WORKER))]

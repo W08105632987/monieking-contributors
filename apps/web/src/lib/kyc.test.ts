@@ -8,6 +8,7 @@ describe('kyc gate', () => {
   })
   it('lets verified users and other roles through', () => {
     expect(needsKyc({ role: 'customer', nin_linked: true, bvn_linked: false })).toBe(false)
+    expect(needsKyc({ role: 'service_worker', nin_linked: false, bvn_linked: false })).toBe(true)
     expect(needsKyc({ role: 'director', nin_linked: false, bvn_linked: false })).toBe(false)
     expect(needsKyc(null)).toBe(false)
   })

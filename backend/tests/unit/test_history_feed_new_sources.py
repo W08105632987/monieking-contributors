@@ -21,3 +21,19 @@ def test_withdrawal_statuses_map_to_filter_buckets():
 def test_coop_withdrawal_maps():
     r = coop_withdrawal_item(NS(id=2, status="rejected", amount_kobo=9, created_at=NOW, reason="x"))
     assert r["source"] == "coop" and r["status"] == "failed"
+
+
+def test_worker_kyc_gate_rules():
+    from app.services.kyc_gate import require_buyer_kyc, worker_blocked_until_kyc
+    import pytest
+    from fastapi import HTTPException
+    mk = lambda role, nin, created: NS(role=role, nin_linked=nin, bvn_linked=False, created_at=created)
+    with pytest.raises(HTTPException):
+        require_buyer_kyc(mk("service_worker", False, NOW))
+    require_buyer_kyc(mk("service_worker", True, NOW))
+    require_buyer_kyc(mk("director", False, NOW))
+    old = datetime(2026, 1, 1, tzinfo=timezone.utc); new = datetime(2026, 12, 6, tzinfo=timezone.utc)
+    assert not worker_blocked_until_kyc(mk("service_worker", False, old))      # existing workers keep working
+    assert worker_blocked_until_kyc(mk("service_worker", False, new))          # new workers must verify first
+    assert not worker_blocked_until_kyc(mk("service_worker", True, new))
+    assert not worker_blocked_until_kyc(mk("customer", False, new))

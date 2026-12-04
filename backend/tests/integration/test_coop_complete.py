@@ -203,9 +203,14 @@ async def _run():
         # ── 3. closing a membership: 10% charge, blockers ──
         cp = await call("eze", "GET", "/coop/close")
         assert cp["can_close"] and cp["charge_kobo"] == K(100) and cp["you_receive_kobo"] == K(900) - 0 or True
+        await call("eze", "POST", "/coop/bank/from-profile")
         cl = await call("eze", "POST", "/coop/close", json={})
         assert cl["charge_kobo"] == (cl["balance_kobo"] * 1000 // 10000)
-        await call("eze", "GET", "/coop/me", 403)                                                  # closed
+        assert cl["status"] == "closing"                                                           # director-payout mode: balance is requested, not vanished
+        await call("eze", "GET", "/coop/me", 403)                                                  # closing
+        ws = (await call("eze", "GET", "/coop/withdrawals"))["items"]
+        assert ws and ws[0]["kind"] == "closure" and ws[0]["status"] == "pending"
+        await call("eze", "POST", "/coop/join", 409, json={"amount_kobo": K(100)})                 # cannot rejoin while the payout is waiting
         assert (await call("ada", "GET", "/coop/close"))["can_close"] is True
 
         # ── 4. dividend: accountant prepares, a different pair approve, accountant cannot ──

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.limiter import limiter
-from app.core.dependencies import CurrentUser, CustomerOrOfficer, DirectorOrAdmin
+from app.core.dependencies import CurrentUser, CustomerOrOfficer, DirectorOrAdmin, ServiceBuyer
 from app.core.security import generate_reference
 from app.models.manual_service_request import ManualServiceRequest, ManualServiceStatus
 from app.models.wallet import TxCategory
@@ -270,7 +270,7 @@ async def upload_document(
 @router.post("", status_code=201)
 async def submit_service_request(
     body: SubmitServiceRequest,
-    current_user: CustomerOrOfficer,
+    current_user: ServiceBuyer,
     customer_id: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_db),
 ):
@@ -286,7 +286,10 @@ async def submit_service_request(
         )
 
     target_user_id = current_user.id
-    if customer_id and current_user.role == UserRole.OFFICER:
+    if not (customer_id and current_user.role == UserRole.OFFICER and customer_id != current_user.id):
+        from app.services.kyc_gate import require_buyer_kyc
+        require_buyer_kyc(current_user)
+    if customer_id and current_user.role == UserRole.OFFICER and customer_id != current_user.id:
         from app.core.access import require_officer_zone_for
         await require_officer_zone_for(db, current_user, customer_id)   # only customers of the officer's own zone (S-17)
         target_user_id = customer_id

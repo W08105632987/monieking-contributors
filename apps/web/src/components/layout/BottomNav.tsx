@@ -36,6 +36,7 @@ const coopNav: NavItem[] = [
 const officerNav: NavItem[] = [
   { label: 'Home',      icon: Home,       href: '/officer/dashboard' },
   { label: 'Customers', icon: User,       href: '/officer/customers' },
+  { label: 'Services',  icon: LayoutGrid, href: '/customer/services' },
   { label: 'Wallet',    icon: Wallet,     href: '/officer/wallet' },
   { label: 'Alerts',    icon: Bell,       href: '/officer/notifications' },
   { label: 'Profile',   icon: User,       href: '/officer/profile' },
@@ -52,7 +53,8 @@ const directorNav: NavItem[] = [
 const workerNav: NavItem[] = [
   { label: 'Pool',      icon: LayoutGrid,  href: '/worker/dashboard' },
   { label: 'My Jobs',   icon: Briefcase,   href: '/worker/my-jobs' },
-  { label: 'Earnings',  icon: Wallet,      href: '/worker/earnings' },
+  { label: 'Services',  icon: LayoutGrid,  href: '/customer/services' },
+  { label: 'Wallet',    icon: Wallet,      href: '/customer/wallet' },
   { label: 'Disputes',  icon: ShieldAlert, href: '/worker/disputes' },
   { label: 'Profile',   icon: User,        href: '/worker/profile' },
 ]

@@ -416,6 +416,9 @@ async def claim_job(
             detail="You already have an active job. Complete it before claiming another."
         )
 
+    from app.services.kyc_gate import KYC_CODE, KYC_MESSAGE, worker_blocked_until_kyc
+    if worker_blocked_until_kyc(await db.get(User, current_user.id)):
+        raise HTTPException(status_code=403, detail={"code": KYC_CODE, "message": "Please verify your NIN (complete your KYC) to start taking jobs."})
     try:
         job = await job_pool_service.claim_job(db, job_id, current_user.id)
     except ValueError as e:

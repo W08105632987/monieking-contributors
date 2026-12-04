@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.dependencies import CurrentUser, CustomerOrOfficer, DirectorOnly
+from app.core.dependencies import CurrentUser, DirectorOnly, ServiceBuyer
 from app.utils.audit import log_action
 from app.verification import constants as C
 from app.verification import service as svc
@@ -65,48 +65,48 @@ async def status(user: CurrentUser, db: AsyncSession = Depends(get_db)):
 
 @router.post("/lookups")
 async def create_lookup(
-    body: LookupCreate, user: CustomerOrOfficer,
+    body: LookupCreate, user: ServiceBuyer,
     customer_id: uuid.UUID | None = Query(None, description="Required when an officer runs this for a customer"),
     db: AsyncSession = Depends(get_db),
 ):
     role = user.role.value if hasattr(user.role, "value") else str(user.role)
-    if role == "officer":
-        if not customer_id:
-            raise HTTPException(status_code=400, detail="customer_id is required when an officer runs this on a customer's behalf.")
+    if role == "officer" and customer_id and customer_id != user.id:
         target = customer_id
     else:
+        from app.services.kyc_gate import require_buyer_kyc
+        require_buyer_kyc(user)      # buying for yourself needs verified identity
         target = user.id
     return await svc.create_lookup(db, actor=user, customer_id=target, method=body.method, fields=body.fields,
                                    consent=body.consent, client_request_id=body.client_request_id)
 
 
 @router.get("/lookups")
-async def list_lookups(user: CustomerOrOfficer, customer_id: uuid.UUID | None = Query(None),
+async def list_lookups(user: ServiceBuyer, customer_id: uuid.UUID | None = Query(None),
                        kind: str | None = Query(None), limit: int = Query(30, ge=1, le=100),
                        db: AsyncSession = Depends(get_db)):
     return await svc.list_lookups(db, actor=user, customer_id=customer_id, limit=limit, kind=kind)
 
 
 @router.get("/lookups/{lookup_id}")
-async def get_lookup(lookup_id: uuid.UUID, user: CustomerOrOfficer, db: AsyncSession = Depends(get_db)):
+async def get_lookup(lookup_id: uuid.UUID, user: ServiceBuyer, db: AsyncSession = Depends(get_db)):
     row = await svc.get_lookup_for(db, user, lookup_id)
     return await svc.lookup_full_view(db, row)
 
 
 @router.get("/lookups/{lookup_id}/sheet.pdf")
-async def sheet(lookup_id: uuid.UUID, user: CustomerOrOfficer, reveal: bool = Query(False), db: AsyncSession = Depends(get_db)):
+async def sheet(lookup_id: uuid.UUID, user: ServiceBuyer, reveal: bool = Query(False), db: AsyncSession = Depends(get_db)):
     pdf = await svc.sheet_pdf(db, actor=user, lookup_id=lookup_id, reveal=reveal)
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": 'attachment; filename="monieking-verification-sheet.pdf"', "Cache-Control": "no-store"})
 
 
 @router.post("/lookups/{lookup_id}/slips")
-async def buy_slip(lookup_id: uuid.UUID, body: SlipBuy, user: CustomerOrOfficer, db: AsyncSession = Depends(get_db)):
+async def buy_slip(lookup_id: uuid.UUID, body: SlipBuy, user: ServiceBuyer, db: AsyncSession = Depends(get_db)):
     return await svc.buy_slip(db, actor=user, lookup_id=lookup_id, tier=body.tier)
 
 
 @router.get("/lookups/{lookup_id}/slips/{tier}/pdf")
-async def slip_pdf(lookup_id: uuid.UUID, tier: str, user: CustomerOrOfficer, db: AsyncSession = Depends(get_db)):
+async def slip_pdf(lookup_id: uuid.UUID, tier: str, user: ServiceBuyer, db: AsyncSession = Depends(get_db)):
     pdf = await svc.slip_pdf(db, actor=user, lookup_id=lookup_id, tier=tier)
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="monieking-{tier}-slip.pdf"', "Cache-Control": "no-store"})

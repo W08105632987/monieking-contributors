@@ -206,10 +206,10 @@ async def lookup_full_view(db: AsyncSession, row: VerificationLookup) -> dict:
 # ── access ────────────────────────────────────────────────────────────────
 def can_open(user: User, row: VerificationLookup) -> bool:
     role = user.role.value if hasattr(user.role, "value") else str(user.role)
-    if role == "customer":
+    if role in ("customer", "service_worker"):
         return row.customer_id == user.id
     if role == "officer":
-        return row.officer_id == user.id
+        return row.officer_id == user.id or row.customer_id == user.id    # their own lookups too
     return False
 
 
@@ -265,7 +265,7 @@ async def create_lookup(db: AsyncSession, *, actor: User, customer_id: uuid.UUID
     if endpoint is None:
         raise HTTPException(status_code=503, detail=UNAVAILABLE_MSG)
 
-    is_officer = (actor.role.value if hasattr(actor.role, "value") else str(actor.role)) == "officer"
+    is_officer = (actor.role.value if hasattr(actor.role, "value") else str(actor.role)) == "officer" and customer_id != actor.id
     row = VerificationLookup(
         id=uuid.uuid4(), kind=kind, method=method, customer_id=customer_id, initiated_by_id=actor.id,
         officer_id=actor.id if is_officer else None, client_request_id=client_request_id,
@@ -473,7 +473,7 @@ async def sheet_pdf(db: AsyncSession, *, actor: User, lookup_id: uuid.UUID, reve
 
 async def list_lookups(db: AsyncSession, *, actor: User, customer_id: uuid.UUID | None, limit: int, kind: str | None) -> list[dict]:
     role = actor.role.value if hasattr(actor.role, "value") else str(actor.role)
-    target = actor.id if role == "customer" else customer_id
+    target = actor.id if role in ("customer", "service_worker") else (customer_id or actor.id)
     if target is None:
         raise HTTPException(status_code=400, detail="customer_id is required.")
     # A list only shows summaries (lookup_summary_view), so the encrypted blobs are not downloaded.

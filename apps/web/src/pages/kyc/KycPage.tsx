@@ -33,7 +33,7 @@ export default function KycPage() {
   const { isDark } = useDarkMode()
   const user = useAuthStore((s) => s.user)
   const setUser = useAuthStore((s) => s.setUser)
-  const home = user?.role === 'officer' ? '/officer/dashboard' : '/customer/dashboard'
+  const home = user?.role === 'officer' ? '/officer/dashboard' : user?.role === 'service_worker' ? '/worker/dashboard' : '/customer/dashboard'
   const alreadyDone = !!(user?.nin_linked || user?.bvn_linked)
   const [step, setStep] = useState<Step>(alreadyDone ? 3 : 0)
 

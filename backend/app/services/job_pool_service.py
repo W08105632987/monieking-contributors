@@ -171,6 +171,9 @@ async def claim_job(
 
     now = datetime.now(timezone.utc)
 
+    if job.user_id == worker_id:
+        raise ValueError("You cannot work on a request you made yourself.")
+
     # Enforce referral hold exclusivity
     if job.referred_worker_id is not None and job.referred_worker_id != worker_id:
         hold_mins = await _get_referral_hold_minutes(db)

@@ -3,7 +3,7 @@ import uuid
 from datetime import date, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -106,6 +106,8 @@ async def status(user: CurrentUser, db: AsyncSession = Depends(get_db)):
     out["rules"] = settings_store.public_summary(rules)
     out["pilot"] = await safety.pilot_status(db, rules)
     m = await service.member_of(db, user)
+    if m and m.status in ("closing", "closed"):
+        out["membership_status"] = m.status
     if m and m.status == "active":
         await ops.kick_jobs(db, rules)
         out["is_member"] = True
@@ -176,7 +178,9 @@ async def withdraw(body: WithdrawBody, user: CurrentUser, rules: Rules = Ctx, db
 
 @router.get("/withdrawals")
 async def my_withdrawals(user: CurrentUser, limit: int = Query(10, ge=1, le=50), offset: int = Query(0, ge=0), db: AsyncSession = Depends(get_db)):
-    m = await service.require_member(db, user)
+    m = await service.member_of(db, user)       # a closing or closed member still sees their payout record
+    if m is None:
+        raise HTTPException(status_code=403, detail="Join the cooperative first")
     total = (await db.execute(select(func.count()).select_from(CoopWithdrawal).where(CoopWithdrawal.member_id == m.id))).scalar_one()
     rows = (await db.execute(select(CoopWithdrawal).where(CoopWithdrawal.member_id == m.id)
                              .order_by(CoopWithdrawal.created_at.desc()).limit(limit).offset(offset))).scalars().all()

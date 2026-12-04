@@ -29,6 +29,16 @@ export default function CoopHomePage() {
     )
   }
 
+  if (s.membership_status === 'closing') {
+    return (
+      <CoopPage title="MonieKing Cooperative">
+        <Card><p className="font-extrabold text-green-900 dark:text-white">Your membership is closing</p>
+          <p className="mt-1 text-sm text-green-700 dark:text-night-200">Your balance is waiting for a director to send it to your bank account. When it is paid, your membership is closed and you can rejoin any time.</p>
+          <button onClick={() => nav('/coop/withdrawals')} className="mt-3 w-full rounded-2xl bg-green-700 py-3 text-sm font-extrabold text-white">See my closing payout</button></Card>
+      </CoopPage>
+    )
+  }
+
   if (!s.is_member || !s.member || !s.rules) {
     const r = s.rules
     return (

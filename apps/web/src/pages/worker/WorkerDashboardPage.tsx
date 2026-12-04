@@ -293,6 +293,13 @@ export default function WorkerDashboardPage() {
       <WorkerHeader title="Worker Station" subtitle={hasActiveJob ? 'Busy — 1 active job' : 'Free to claim'} />
 
       <main className="flex-1 px-4 py-4 space-y-5 max-w-lg mx-auto w-full">
+        {!(user?.nin_linked || user?.bvn_linked) && (
+          <button onClick={() => navigate('/worker/kyc')} className="w-full rounded-2xl border border-amber-300 bg-amber-50 p-4 text-left dark:border-amber-500/40 dark:bg-amber-500/10">
+            <p className="text-sm font-extrabold text-green-900 dark:text-white">Get your wallet: verify your NIN</p>
+            <p className="mt-0.5 text-xs text-green-800 dark:text-night-100">It takes a minute. You get your own wallet to buy airtime, data, electricity and every service in the app. New workers must complete this before taking jobs. Your current jobs are not affected.</p>
+            <span className="mt-2 inline-block rounded-full bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-green-950">Complete KYC</span>
+          </button>
+        )}
         <FeatureBanners groupsOnly />
         {/* Referral Card */}
         {user?.referral_code && (

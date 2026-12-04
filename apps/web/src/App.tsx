@@ -313,8 +313,8 @@ export default function App() {
             {/* ── Customer ── */}
             <Route path="/customer/dashboard"     element={<AuthGuard allowedRoles={['customer']}><CustomerDashboard /></AuthGuard>} />
             <Route path="/customer/cards"         element={<AuthGuard allowedRoles={['customer']}><CustomerCards /></AuthGuard>} />
-            <Route path="/customer/wallet"        element={<AuthGuard allowedRoles={['customer']}><CustomerWallet /></AuthGuard>} />
-            <Route path="/customer/wallet/transactions" element={<AuthGuard allowedRoles={['customer']}><CustomerTransactions /></AuthGuard>} />
+            <Route path="/customer/wallet"        element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CustomerWallet /></AuthGuard>} />
+            <Route path="/customer/wallet/transactions" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CustomerTransactions /></AuthGuard>} />
             {/* Shared across every role — a receipt is viewed the same way regardless of who's looking at it */}
             <Route path="/transactions/:id/receipt" element={<AuthGuard><TransactionReceipt /></AuthGuard>} />
             <Route path="/bill-payments/:id/receipt" element={<AuthGuard><BillReceipt /></AuthGuard>} />
@@ -329,24 +329,25 @@ export default function App() {
             <Route path="/director/food/archives/:year"   element={<AuthGuard allowedRoles={['director']}><DirectorFoodArchiveOne /></AuthGuard>} />
             <Route path="/customer/notifications" element={<AuthGuard allowedRoles={['customer']}><CustomerNotifications /></AuthGuard>} />
             <Route path="/customer/kyc"           element={<AuthGuard allowedRoles={['customer']}><KycPage /></AuthGuard>} />
+            <Route path="/worker/kyc"             element={<AuthGuard allowedRoles={['service_worker']}><KycPage /></AuthGuard>} />
             <Route path="/officer/kyc"            element={<AuthGuard allowedRoles={['officer']}><KycPage /></AuthGuard>} />
             <Route path="/customer/profile"       element={<AuthGuard allowedRoles={['customer']}><CustomerProfile /></AuthGuard>} />
             <Route path="/customer/cards/:cardId/contribute" element={<AuthGuard allowedRoles={['customer']}><ContributePage /></AuthGuard>} />
             <Route path="/customer/cards/:cardId" element={<AuthGuard allowedRoles={['customer']}><CardDetailPage /></AuthGuard>} />
             <Route path="/customer/withdrawals/new"          element={<AuthGuard allowedRoles={['customer']}><WithdrawalPage /></AuthGuard>} />
             <Route path="/customer/disputes"      element={<AuthGuard allowedRoles={['customer']}><DisputesListPage /></AuthGuard>} />
-            <Route path="/customer/verify/:kind" element={<AuthGuard allowedRoles={['customer']}><PlayAppGate param="kind"><VerifyLookupPage /></PlayAppGate></AuthGuard>} />
-            <Route path="/customer/verify/:kind/:lookupId" element={<AuthGuard allowedRoles={['customer']}><PlayAppGate param="kind"><VerifyLookupPage /></PlayAppGate></AuthGuard>} />
-            <Route path="/customer/services/history" element={<AuthGuard allowedRoles={['customer']}><ServiceHistoryPage /></AuthGuard>} />
-            <Route path="/customer/services" element={<AuthGuard allowedRoles={['customer']}><ServicesPage /></AuthGuard>} />
-            <Route path="/customer/services/:serviceId/request" element={<AuthGuard allowedRoles={['customer']}><PlayAppGate><ServiceRequestFormPage /></PlayAppGate></AuthGuard>} />
-            <Route path="/customer/airtime-data" element={<AuthGuard allowedRoles={['customer']}><AirtimeDataPage /></AuthGuard>} />
+            <Route path="/customer/verify/:kind" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><PlayAppGate param="kind"><VerifyLookupPage /></PlayAppGate></AuthGuard>} />
+            <Route path="/customer/verify/:kind/:lookupId" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><PlayAppGate param="kind"><VerifyLookupPage /></PlayAppGate></AuthGuard>} />
+            <Route path="/customer/services/history" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><ServiceHistoryPage /></AuthGuard>} />
+            <Route path="/customer/services" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><ServicesPage /></AuthGuard>} />
+            <Route path="/customer/services/:serviceId/request" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><PlayAppGate><ServiceRequestFormPage /></PlayAppGate></AuthGuard>} />
+            <Route path="/customer/airtime-data" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><AirtimeDataPage /></AuthGuard>} />
             <Route path="/customer/airtime-to-cash" element={<AuthGuard allowedRoles={['customer']}><AirtimeToCashPage /></AuthGuard>} />
-            <Route path="/customer/bill-payments" element={<AuthGuard allowedRoles={['customer']}><BillPaymentPage /></AuthGuard>} />
-            <Route path="/customer/education-payments" element={<AuthGuard allowedRoles={['customer']}><EducationPaymentsPage /></AuthGuard>} />
-            <Route path="/customer/manual-services/history" element={<AuthGuard allowedRoles={['customer']}><ManualServiceHistoryPage /></AuthGuard>} />
+            <Route path="/customer/bill-payments" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><BillPaymentPage /></AuthGuard>} />
+            <Route path="/customer/education-payments" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><EducationPaymentsPage /></AuthGuard>} />
+            <Route path="/customer/manual-services/history" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><ManualServiceHistoryPage /></AuthGuard>} />
             <Route path="/customer/manual-services/requests/:requestId" element={<AuthGuard allowedRoles={['customer', 'officer', 'director']}><ManualServiceDetailPage /></AuthGuard>} />
-            <Route path="/customer/manual-services/:serviceKey" element={<AuthGuard allowedRoles={['customer']}><PlayAppGate param="serviceKey"><ManualServicePage /></PlayAppGate></AuthGuard>} />
+            <Route path="/customer/manual-services/:serviceKey" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><PlayAppGate param="serviceKey"><ManualServicePage /></PlayAppGate></AuthGuard>} />
 
             {/* ── MonieKing Groups ── (join before :id so the word 'join' is never read as a group) */}
             <Route path="/groups"        element={<AuthGuard allowedRoles={['customer', 'officer', 'director', 'service_worker']}><GroupsHomePage /></AuthGuard>} />
