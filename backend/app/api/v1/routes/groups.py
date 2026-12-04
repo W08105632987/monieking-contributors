@@ -72,6 +72,12 @@ class DigestBody(BaseModel):
     digest: str
 
 
+class RemindBody(BaseModel):
+    user_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)   # empty = everyone who is due or overdue
+    channel: str = Field(default="app", pattern="^(app|email|both)$")
+    message: Optional[str] = Field(default=None, max_length=300)
+
+
 class InviteBody(BaseModel):
     phone: Optional[str] = None
     as_link: bool = False
@@ -349,6 +355,48 @@ async def activate(group_id: uuid.UUID, body: ActivateBody, user: CurrentUser, d
 async def members(group_id: uuid.UUID, user: CurrentUser, db: AsyncSession = Depends(get_db)):
     g, m = await _my(db, group_id, user)
     return {"members": await service.member_list(db, g, m)}
+
+
+@router.post("/{group_id}/remind")
+async def remind_unpaid(group_id: uuid.UUID, body: RemindBody, user: CurrentUser, db: AsyncSession = Depends(get_db)):
+    """A group admin or officer nudges members who have not paid: in-app, by email, or both. Limited so it cannot be used to spam."""
+    from datetime import datetime, timedelta, timezone
+    from app.groups.models import MgAudit
+    from app.groups.notify import tell
+    from sqlalchemy import func as sa_func
+    g, m = await _my(db, group_id, user)
+    if m.role not in service.OFFICER_ROLES:
+        raise GroupError("Only the group admin or an officer can send reminders", 403, "wrong_role")
+    if g.status != "active":
+        raise GroupError("Reminders can be sent once the group is active", 409, "group_not_active")
+    since = datetime.now(timezone.utc) - timedelta(hours=1)
+    sent_recently = int((await db.execute(select(sa_func.count()).select_from(MgAudit).where(MgAudit.group_id == g.id, MgAudit.action == "payment_reminder", MgAudit.created_at > since))).scalar_one())
+    if sent_recently >= 5:
+        raise GroupError("Reminders were sent a few minutes ago. Please wait before sending more.", 429, "reminder_limit")
+    rows = await service.member_list(db, g, m)
+    due = {r["user_id"]: r for r in rows if r.get("payment_status") in ("not_paid", "overdue") and r["status"] == "active"}
+    wanted = {str(u) for u in body.user_ids}
+    targets = [due[u] for u in (wanted & set(due))] if wanted else list(due.values())
+    targets = [t for t in targets if t["user_id"] != str(user.id)][:200]
+    if not targets:
+        return {"sent": 0, "emailed": 0, "message": "Nobody is waiting to pay."}
+    text = (body.message or "").strip() or f"A friendly reminder: your contribution to {g.name} is due. Please pay it from the group page."
+    ids = [uuid.UUID(t["user_id"]) for t in targets]
+    if body.channel in ("app", "both"):
+        await tell(db, ids, f"Contribution reminder: {g.name}", text, group_id=g.id)
+    emailed = 0
+    if body.channel in ("email", "both"):
+        from app.integrations.email_sender import send_email
+        users = (await db.execute(select(User).where(User.id.in_(ids)))).scalars().all()
+        for u in users:
+            if u.email and u.email_verified_at:
+                try:
+                    if await send_email(to=[u.email], subject=f"Contribution reminder: {g.name}", body=text, automated=True):
+                        emailed += 1
+                except Exception:
+                    pass
+    await ledger.audit(db, g.id, "payment_reminder", user.id, {"count": len(ids), "channel": body.channel})
+    return {"sent": len(ids), "emailed": emailed, "message": f"Reminder sent to {len(ids)} member{'s' if len(ids) != 1 else ''}."}
 
 
 @router.post("/{group_id}/invites")

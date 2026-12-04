@@ -203,9 +203,21 @@ async def _run():
         # ── 3. closing a membership: 10% charge, blockers ──
         cp = await call("eze", "GET", "/coop/close")
         assert cp["can_close"] and cp["charge_kobo"] == K(100) and cp["you_receive_kobo"] == K(900) - 0 or True
+        await call("eze", "POST", "/coop/bank/from-profile")
         cl = await call("eze", "POST", "/coop/close", json={})
         assert cl["charge_kobo"] == (cl["balance_kobo"] * 1000 // 10000)
-        await call("eze", "GET", "/coop/me", 403)                                                  # closed
+        assert cl["status"] == "closing"                                                           # director-payout mode: balance is requested, not vanished
+        await call("eze", "GET", "/coop/me", 403)                                                  # closing
+        ws = (await call("eze", "GET", "/coop/withdrawals"))["items"]
+        assert ws and ws[0]["kind"] == "closure" and ws[0]["status"] == "pending"
+        await call("eze", "POST", "/coop/join", 409, json={"amount_kobo": K(100)})                 # cannot rejoin while the payout is waiting
+        # the director pays the closing payout: the membership closes, and the person can come back
+        await sql("UPDATE coop_withdrawals SET hold_reason=NULL WHERE id=:i", i=ws[0]["id"])       # (the name-match hold is cleared by a director in real life)
+        await call("dir1", "POST", f"/coop/admin/withdrawals/{ws[0]['id']}/pay", json={"reference": "NIP-CLOSE", "evidence": "receipt"})
+        assert (await call("eze", "GET", "/coop/status"))["membership_status"] == "closed"
+        assert (await call("eze", "GET", "/coop/withdrawals"))["items"][0]["status"] == "paid"
+        await call("eze", "POST", "/coop/join", json={"amount_kobo": K(1_000)})                    # rejoin works: same person, one record, fresh start
+        assert (await call("eze", "GET", "/coop/status"))["is_member"] is True
         assert (await call("ada", "GET", "/coop/close"))["can_close"] is True
 
         # ── 4. dividend: accountant prepares, a different pair approve, accountant cannot ──

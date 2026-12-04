@@ -36,6 +36,7 @@ const coopNav: NavItem[] = [
 const officerNav: NavItem[] = [
   { label: 'Home',      icon: Home,       href: '/officer/dashboard' },
   { label: 'Customers', icon: User,       href: '/officer/customers' },
+  { label: 'Services',  icon: LayoutGrid, href: '/customer/services' },
   { label: 'Wallet',    icon: Wallet,     href: '/officer/wallet' },
   { label: 'Alerts',    icon: Bell,       href: '/officer/notifications' },
   { label: 'Profile',   icon: User,       href: '/officer/profile' },
@@ -52,7 +53,8 @@ const directorNav: NavItem[] = [
 const workerNav: NavItem[] = [
   { label: 'Pool',      icon: LayoutGrid,  href: '/worker/dashboard' },
   { label: 'My Jobs',   icon: Briefcase,   href: '/worker/my-jobs' },
-  { label: 'Earnings',  icon: Wallet,      href: '/worker/earnings' },
+  { label: 'Services',  icon: LayoutGrid,  href: '/customer/services' },
+  { label: 'Wallet',    icon: Wallet,      href: '/customer/wallet' },
   { label: 'Disputes',  icon: ShieldAlert, href: '/worker/disputes' },
   { label: 'Profile',   icon: User,        href: '/worker/profile' },
 ]
@@ -71,8 +73,9 @@ export const BottomNav = forwardRef<HTMLElement>(function BottomNav(_props, ref)
   const user = useAuthStore((s) => s.user)
   const unreadCount = useNotificationsStore((s) => s.unreadCount)
 
-  const inCoop = user?.role === 'customer' && (location.pathname === '/coop' || location.pathname.startsWith('/coop/'))
-  const rawNav = inCoop ? coopNav : (navByRole[user?.role ?? 'customer'] ?? customerNav)
+  const inCoop = (user?.role === 'customer' || user?.role === 'officer' || user?.role === 'service_worker') && (location.pathname === '/coop' || location.pathname.startsWith('/coop/'))
+  // Loans and guarantors are for customers only; officers and workers can join, contribute, withdraw and share dividends.
+  const rawNav = inCoop ? (user?.role === 'customer' ? coopNav : coopNav.filter((i) => !['/coop/loans', '/coop/pool'].includes(i.href))) : (navByRole[user?.role ?? 'customer'] ?? customerNav)
   // Company workers work on the company account: no wallet, so no Earnings tab.
   const navItems = user?.role === 'service_worker' && user.worker_type === 'company'
     ? rawNav.filter((item) => item.href !== '/worker/earnings')

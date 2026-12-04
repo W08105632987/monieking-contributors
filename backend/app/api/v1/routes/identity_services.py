@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.dependencies import CurrentUser, DirectorOnly, CustomerOrOfficer, CustomerOnly
+from app.core.dependencies import CurrentUser, DirectorOnly, CustomerOrOfficer, CustomerOnly, ServiceBuyer
 from app.models.identity_service import (
     IdentityService, IdentityServiceRequest, IdentityServiceNotifyRequest,
     IdentityRequestStatus, InitiatedBy,
@@ -168,7 +168,7 @@ async def update_active(
 @router.post("/requests", response_model=IdentityServiceRequestItem, status_code=201)
 async def create_request(
     body: IdentityServiceRequestCreate,
-    user: CustomerOrOfficer,
+    user: ServiceBuyer,
     customer_id: uuid.UUID | None = Query(None, description="Required when an officer is submitting on a customer's behalf"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -176,11 +176,14 @@ async def create_request(
     if not service or not service.is_active:
         raise HTTPException(status_code=400, detail="This service isn't available right now.")
 
-    target_customer_id = customer_id if user.role == "officer" else user.id
-    if user.role == "officer" and not customer_id:
-        raise HTTPException(status_code=400, detail="customer_id is required when an officer submits this on a customer's behalf.")
+    # An officer with a customer_id acts for that customer; otherwise the buyer is the person themselves.
+    on_behalf = user.role == "officer" and customer_id is not None and customer_id != user.id
+    target_customer_id = customer_id if on_behalf else user.id
+    if not on_behalf:
+        from app.services.kyc_gate import require_buyer_kyc
+        require_buyer_kyc(user)
 
-    if user.role == "officer":
+    if on_behalf:
         from app.core.access import require_officer_zone_for
         await require_officer_zone_for(db, user, target_customer_id)   # only customers of the officer's own zone (S-17)
     from app.services.pin_service import check_pin
@@ -202,8 +205,8 @@ async def create_request(
     request_row = IdentityServiceRequest(
         service_id=service.id,
         customer_id=target_customer_id,
-        initiated_by=InitiatedBy.OFFICER if user.role == "officer" else InitiatedBy.CUSTOMER,
-        officer_id=user.id if user.role == "officer" else None,
+        initiated_by=InitiatedBy.OFFICER if on_behalf else InitiatedBy.CUSTOMER,
+        officer_id=user.id if on_behalf else None,
         status=IdentityRequestStatus.PENDING,
         request_payload=_mask_payload(body.payload),
         amount_charged_kobo=0,  # only set once we actually charge, below

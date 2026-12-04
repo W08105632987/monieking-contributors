@@ -20,7 +20,7 @@ export function NoticeHost() {
   return (
     <AnimatePresence>
       {open && isError && (
-        <motion.div key="err" className="fixed inset-0 z-[10000] flex items-center justify-center px-6"
+        <motion.div key="err" className="fixed inset-0 z-[10030] flex items-center justify-center px-6"
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
           <div className="absolute inset-0 bg-green-950/60" onClick={close} />
           <motion.div role="alertdialog" aria-modal="true" aria-live="assertive"
@@ -44,7 +44,7 @@ export function NoticeHost() {
         </motion.div>
       )}
       {open && !isError && (
-        <div key="note" className="pointer-events-none fixed inset-0 z-[10000] flex items-center justify-center px-6">
+        <div key="note" className="pointer-events-none fixed inset-0 z-[10030] flex items-center justify-center px-6">
           <motion.div role="status" aria-live="polite" onClick={close}
             className="pointer-events-auto flex max-w-xs items-center gap-3 rounded-2xl bg-green-950 px-4 py-3 text-sm font-semibold text-green-50 shadow-2xl"
             initial={{ scale: 0.9, opacity: 0, y: 8 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0 }}>

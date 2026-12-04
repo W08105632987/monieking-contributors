@@ -51,7 +51,7 @@ export function useAuthPrompt() {
   }
 
   const sheet: ReactNode = (
-    <Sheet open={open} onClose={() => finish(null)} title="Confirm it is you">
+    <Sheet top open={open} onClose={() => finish(null)} title="Confirm it is you">
       <p className="mb-3 text-sm text-green-700 dark:text-night-200">This moves money, so please confirm with your {word}{bio ? ' or your fingerprint' : ''}.</p>
       {bio && <div className="mb-3"><BigButton tone="ghost" loading={busy} onClick={useBio}><Fingerprint className="h-4 w-4" />Use fingerprint or face</BigButton></div>}
       <Field label={isStaff ? 'Your PIN' : 'Withdrawal password'}>

@@ -1,4 +1,5 @@
 import { useParams, useNavigate } from 'react-router-dom'
+import { PreviewList } from '@/components/ui/RecordsModal'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, ChevronRight, Banknote, Receipt, Scale } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -60,8 +61,7 @@ export default function DirectorCardDetailPage() {
           <section>
             <h2 className="text-green-900 dark:text-white font-bold text-base mb-2 flex items-center gap-2"><Banknote className="w-4 h-4" /> Withdrawals ({data.withdrawals.length})</h2>
             {data.withdrawals.length === 0 ? <p className="text-sm text-green-400 dark:text-night-300">No withdrawals on this card.</p> : (
-              <div className="space-y-3">
-                {data.withdrawals.map(w => (
+              <PreviewList title="Withdrawals" items={data.withdrawals} render={(w) => (
                   <div key={w.id} className="bg-white dark:bg-night-700 rounded-2xl border border-green-100 dark:border-night-500 shadow-card p-4">
                     <div className="flex items-center justify-between mb-1">
                       <p className="text-green-900 dark:text-white font-extrabold">{formatNaira(w.requested_amount_kobo)}</p>
@@ -77,23 +77,20 @@ export default function DirectorCardDetailPage() {
                     {w.processed_at && <Line k={w.status === 'rejected' ? 'Rejected' : 'Paid'} v={formatDateTime(w.processed_at)} />}
                     {w.rejection_reason && <Line k="Reason" v={w.rejection_reason} />}
                   </div>
-                ))}
-              </div>
+              )} />
             )}
           </section>
 
           <section>
             <h2 className="text-green-900 dark:text-white font-bold text-base mb-2 flex items-center gap-2"><Receipt className="w-4 h-4" /> Payments ({data.payments.length})</h2>
             {data.payments.length === 0 ? <p className="text-sm text-green-400 dark:text-night-300">Nothing paid in yet.</p> : (
-              <div className="bg-white dark:bg-night-700 rounded-2xl border border-green-100 dark:border-night-500 shadow-card divide-y divide-green-50 dark:divide-night-600">
-                {data.payments.map(p => (
-                  <div key={p.reference} className="px-4 py-3">
+              <PreviewList title="Payments" items={data.payments} preview={5} render={(p) => (
+                  <div key={p.reference} className="rounded-2xl border border-green-100 bg-white px-4 py-3 shadow-card dark:border-night-500 dark:bg-night-700">
                     <div className="flex justify-between"><p className="text-sm font-bold text-green-900 dark:text-white">{formatNaira(p.amount_kobo)} · {p.days} day{p.days === 1 ? '' : 's'}</p><p className="text-xs text-green-400 dark:text-night-300">{formatDateTime(p.created_at)}</p></div>
                     <p className="text-xs text-green-500 dark:text-night-200 mt-0.5">{p.method.replace(/_/g, ' ')}{p.contributed_by_name ? ` · by ${p.contributed_by_name}` : ''}{p.withdrawn_days ? ` · ${p.withdrawn_days} withdrawn` : ''}</p>
                     <p className="text-[10px] font-mono text-green-300 dark:text-night-400 break-all mt-0.5">{p.reference}</p>
                   </div>
-                ))}
-              </div>
+              )} />
             )}
           </section>
 

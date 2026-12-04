@@ -95,6 +95,37 @@ async def request_payout(body: PayoutBody, current_user: CurrentUser, db: AsyncS
     return _payout_row(payout)
 
 
+class ToWalletBody(BaseModel):
+    amount_naira: float | None = Field(default=None, gt=0, le=100_000_000)   # empty = everything available
+    pin: str
+
+
+@router.post("/me/to-wallet")
+async def commission_to_wallet(body: ToWalletBody, current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
+    """Move commission into the officer's own wallet so it can pay for services. Recorded as an already-paid payout to
+    'MonieKing wallet', so the commission balance goes down by exactly what the wallet goes up. Nothing leaves the company."""
+    from app.models.wallet import TxCategory
+    from app.services.wallet_service import credit_wallet, get_or_create_wallet
+    officer = (await db.execute(select(User).where(User.id == current_user.id).with_for_update())).scalar_one()   # one conversion at a time per officer
+    if not svc.is_affiliated(officer):
+        raise HTTPException(status_code=403, detail="This account does not earn commission.")
+    await check_pin(db, officer, body.pin, need_kyc=False)
+    bal = await svc.balance(db, officer.id)
+    kobo = int(round(body.amount_naira * 100)) if body.amount_naira else bal["available_kobo"]
+    if kobo <= 0 or kobo > bal["available_kobo"]:
+        raise HTTPException(status_code=400, detail=f"You can move up to ₦{bal['available_kobo'] / 100:,.2f}.")
+    now = datetime.now(timezone.utc)
+    payout = OfficerPayout(officer_id=officer.id, amount_kobo=kobo, bank_name="MonieKing wallet", account_number="WALLET",
+                           account_name=officer.full_name[:200], status="paid", processed_by=officer.id, processed_at=now)
+    db.add(payout)
+    await db.flush()
+    wallet = await get_or_create_wallet(db, officer.id)
+    await credit_wallet(db, wallet=wallet, amount_kobo=kobo, category=TxCategory.WALLET_FUNDING, reference=f"commission-to-wallet:{payout.id}",
+                        description="Commission moved to wallet", initiated_by=officer.id, related_entity_type="officer_payout")
+    await log_action(db, actor_id=officer.id, action="officer_commission.to_wallet", entity_type="officer_payout", entity_id=str(payout.id), new_value={"amount_kobo": kobo})
+    return {"moved_kobo": kobo, "commission_available_kobo": bal["available_kobo"] - kobo}
+
+
 @router.post("/me/welcome-seen")
 async def welcome_seen(current_user: CurrentUser, db: AsyncSession = Depends(get_db)):
     user = await db.get(User, current_user.id)

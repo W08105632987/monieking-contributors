@@ -42,13 +42,17 @@ async def notify(db: AsyncSession, user_id, title: str, body: str, link: str = "
         log.warning("coop notification failed", exc_info=True)
 
 
+# Customers, officers and service workers may join the cooperative (loans and guaranteeing stay customer-only).
+COOP_ROLES = (UserRole.CUSTOMER, UserRole.OFFICER, UserRole.SERVICE_WORKER)
+
+
 # ── access ────────────────────────────────────────────────────────────────
 async def has_access(db: AsyncSession, rules: Rules, user: User) -> bool:
     if not rules.get("coop_enabled"):
         return False
     if not rules.get("coop_pilot_only"):
-        return user.role == UserRole.CUSTOMER
-    if user.role != UserRole.CUSTOMER:
+        return user.role in COOP_ROLES
+    if user.role not in COOP_ROLES:
         return False
     return (await db.get(CoopPilotMember, user.id)) is not None
 
@@ -61,6 +65,8 @@ async def require_member(db: AsyncSession, user: User) -> CoopMember:
     m = await member_of(db, user)
     if m and m.status == "deceased_hold":
         raise CoopError("This membership is on hold. Please contact the directors.", 403, "on_hold")
+    if m and m.status == "closing":
+        raise CoopError("Your membership is closing: your balance is waiting for a director to pay it. See Withdrawals.", 403, "closing")
     if m and m.status == "closed":
         raise CoopError("This membership is closed", 403, "closed")
     if not m or m.status != "active":
@@ -70,7 +76,10 @@ async def require_member(db: AsyncSession, user: User) -> CoopMember:
 
 # ── membership ────────────────────────────────────────────────────────────
 async def join(db: AsyncSession, rules: Rules, user: User, amount: int, nin_bypass: bool) -> CoopMember:
-    if await member_of(db, user):
+    existing = await member_of(db, user)
+    if existing is not None and existing.status == "closing":
+        raise CoopError("Your membership is being closed and your balance is waiting to be paid. You can rejoin once that is done.", 409, "closing")
+    if existing is not None and existing.status != "closed":
         raise CoopError("You are already a member", 409, "already_member")
     if amount < int(rules.get("registration_min_kobo")):
         raise CoopError(f"The minimum to join is {naira(int(rules.get('registration_min_kobo')))}")
@@ -83,16 +92,25 @@ async def join(db: AsyncSession, rules: Rules, user: User, amount: int, nin_bypa
         if not nin_bypass:
             raise CoopError("Your NIN must be linked before you can join", 409, "nin_required")
         bypass = True  # preview only: recorded on the member so directors can see it
-    n = (await db.execute(text("SELECT nextval('coop_card_seq')"))).scalar_one()
-    m = CoopMember(user_id=user.id, card_no=f"MK-C {n:04d} {(n * 7 + 13) % 100:02d}", nin_bypassed=bypass)
-    db.add(m)
-    await db.flush()
-    await rail.debit_member(db, rules, user.id, amount, f"join:{m.id}", "joining payment")
+    if existing is not None:
+        # A person whose membership was closed and paid out comes back to the same record (one record per person), as a fresh start.
+        m = existing
+        m.status, m.closed_at, m.pool_listed, m.fee_paid_at, m.disqualified_year, m.nin_bypassed = "active", None, False, None, None, bypass
+        m.registered_at = rules.now()
+        ref_key = f"join:{m.id}:{uuid.uuid4().hex[:8]}"
+        await db.flush()
+    else:
+        n = (await db.execute(text("SELECT nextval('coop_card_seq')"))).scalar_one()
+        m = CoopMember(user_id=user.id, card_no=f"MK-C {n:04d} {(n * 7 + 13) % 100:02d}", nin_bypassed=bypass)
+        db.add(m)
+        await db.flush()
+        ref_key = f"join:{m.id}"
+    await rail.debit_member(db, rules, user.id, amount, ref_key, "joining payment")
     await ledger.post(db, rules, member_id=m.id, ledger="contribution", entry_type="registration",
-                      delta=amount, reference=f"join:{m.id}", actor=user.id, note="Registration")
+                      delta=amount, reference=ref_key, actor=user.id, note="Registration" if existing is None else "Registration (rejoined)")
     if fee:
         await take_membership_fee(db, rules, m, fee, user.id)
-    await audit.record(db, "member", m.id, "joined", user.id, {"amount": amount, "nin_bypassed": bypass})
+    await audit.record(db, "member", m.id, "joined" if existing is None else "rejoined", user.id, {"amount": amount, "nin_bypassed": bypass})
     return m
 
 
@@ -210,14 +228,19 @@ async def pay_withdrawal(db: AsyncSession, rules: Rules, wid, director: User, re
     m = await db.get(CoopMember, w.member_id)
     await ledger.post(db, rules, member_id=m.id, ledger="withdrawal_pending", entry_type="withdrawal_paid", delta=-w.amount_kobo,
                       reference=f"wdp:{w.id}", actor=director.id, note="Withdrawal paid")
-    if w.charge_kobo > 0:
+    if w.charge_kobo > 0 and is_closure(w):
+        await ledger.post(db, rules, member_id=None, ledger=rules.get("closure_charge_destination"), entry_type="closure_charge", delta=w.charge_kobo,
+                          reference=f"closec:{w.id}", actor=director.id, note=f"Closing charge from {m.card_no}")
+    elif w.charge_kobo > 0:
         await ledger.post(db, rules, member_id=None, ledger="pool_withdrawal", entry_type="withdrawal_charge", delta=w.charge_kobo,
                           reference=f"wdc:{w.id}", actor=director.id, note=f"Early withdrawal charge from {m.card_no}")
         m.disqualified_year = logic.accounting_year(rules.today())
+    if is_closure(w):
+        m.status, m.closed_at, m.pool_listed = "closed", rules.now(), False
     w.status, w.decided_by, w.decided_at = "paid", director.id, rules.now()
     w.reference, w.evidence = (reference or "").strip()[:120] or None, (evidence or "").strip() or None
     await audit.record(db, "withdrawal", w.id, "paid", director.id, {"net": w.net_kobo, "charge": w.charge_kobo, "ref": w.reference})
-    await notify(db, m.user_id, "Your withdrawal has been paid", f"{naira(w.net_kobo)} has been sent to your bank account.", "/coop/withdrawals")
+    await notify(db, m.user_id, "Your membership is closed" if is_closure(w) else "Your withdrawal has been paid", f"{naira(w.net_kobo)} has been sent to your bank account.", "/coop/withdrawals")
     return w
 
 
@@ -265,7 +288,7 @@ async def clear_withdrawal_hold(db: AsyncSession, rules: Rules, wid, director: U
 def withdrawal_view(w: CoopWithdrawal, member_name: str | None = None, card_no: str | None = None, phone: str | None = None, for_director: bool = False) -> dict:
     out = {"id": str(w.id), "amount_kobo": w.amount_kobo, "charge_kobo": w.charge_kobo, "net_kobo": w.net_kobo, "status": w.status,
            "created_at": w.created_at.isoformat(), "decided_at": w.decided_at.isoformat() if w.decided_at else None,
-           "reason": w.reason, "reference": w.reference,
+           "reason": w.reason, "reference": w.reference, "kind": "closure" if is_closure(w) else "withdrawal",
            "account": {k: (w.payout_account or {}).get(k) for k in ("bank_name", "account_number", "account_name")} if w.payout_account else None}
     if for_director:
         out.update({"member": member_name, "card_no": card_no, "phone": phone, "hold_reason": w.hold_reason, "evidence": w.evidence,
@@ -296,22 +319,54 @@ async def close_preview(db: AsyncSession, rules: Rules, m: CoopMember) -> dict:
             "can_close": not blockers, "blockers": blockers, "charge_goes_to": rules.get("closure_charge_destination")}
 
 
+def is_closure(w: CoopWithdrawal) -> bool:
+    return (w.payout_account or {}).get("purpose") == "closure"
+
+
 async def close_membership(db: AsyncSession, rules: Rules, m: CoopMember, actor) -> dict:
+    """Closing always leaves a visible payout record. In director-payout mode the balance is held and the membership shows as
+    'closing' until a director pays (then it closes) or rejects (then it reopens); otherwise the payout is made at once and recorded as paid."""
     pv = await close_preview(db, rules, m)
     if not pv["can_close"]:
         raise CoopError(" ".join(pv["blockers"]), 409, "cannot_close")
+    bal = pv["balance_kobo"]
     ref = uuid.uuid4()
-    if pv["balance_kobo"] > 0:
-        await ledger.post(db, rules, member_id=m.id, ledger="contribution", entry_type="closure_payout", delta=-pv["balance_kobo"],
+    if bal > 0 and withdraw_is_request(rules):
+        b = await db.get(CoopMemberBank, m.id)
+        if b is None:
+            raise CoopError("Add your bank account first, so we know where to send your balance.", 409, "no_bank")
+        snap = {**_bank_snapshot(b), "purpose": "closure"}
+        w = CoopWithdrawal(member_id=m.id, amount_kobo=bal, charge_kobo=pv["charge_kobo"], net_kobo=pv["you_receive_kobo"],
+                           charge_bps=pv["charge_bps"], status="pending", payout_account=snap)
+        if not b.name_match and rules.get("payout_name_match") == "hold":
+            w.hold_reason = "The bank account name does not match the member's name. A director must clear it."
+        db.add(w)
+        await db.flush()
+        await ledger.post(db, rules, member_id=m.id, ledger="contribution", entry_type="withdrawal", delta=-bal,
+                          reference=f"wdr:{w.id}", actor=actor, note="Membership closing: balance requested")
+        await ledger.post(db, rules, member_id=m.id, ledger="withdrawal_pending", entry_type="withdrawal_hold", delta=bal,
+                          reference=f"wdh:{w.id}", actor=actor, note="Held until a director pays it")
+        m.status, m.pool_listed = "closing", False
+        await audit.record(db, "member", m.id, "membership_closing", actor, pv)
+        u = await db.get(User, m.user_id)
+        await notify_directors(db, rules, "Closing payout to send",
+                               f"{u.full_name if u else m.card_no} is closing their membership. Send {naira(w.net_kobo)} to their bank account, then mark it paid.",
+                               "/director/coop", only_treasurer=True)
+        return {**pv, "status": "closing", "withdrawal_id": str(w.id)}
+    if bal > 0:
+        await ledger.post(db, rules, member_id=m.id, ledger="contribution", entry_type="closure_payout", delta=-bal,
                           reference=f"close:{ref}", actor=actor, note="Membership closed: balance paid out")
         if pv["charge_kobo"] > 0:
             dest = pv["charge_goes_to"]
             await ledger.post(db, rules, member_id=None, ledger=dest, entry_type="closure_charge", delta=pv["charge_kobo"],
                               reference=f"closec:{ref}", actor=actor, note=f"Closing charge from {m.card_no}")
         await rail.credit_member(db, rules, m.user_id, pv["you_receive_kobo"], f"close:{ref}", "membership closed", actor)
+        db.add(CoopWithdrawal(member_id=m.id, amount_kobo=bal, charge_kobo=pv["charge_kobo"], net_kobo=pv["you_receive_kobo"], charge_bps=pv["charge_bps"],
+                              status="paid", payout_account={"purpose": "closure", "bank_name": "MonieKing wallet"}, reference=f"close:{ref}"[:120],
+                              decided_by=actor, decided_at=rules.now()))
     m.status, m.closed_at, m.pool_listed = "closed", rules.now(), False
     await audit.record(db, "member", m.id, "membership_closed", actor, pv)
-    return pv
+    return {**pv, "status": "closed"}
 
 
 async def take_membership_fee(db: AsyncSession, rules: Rules, m: CoopMember, fee: int, actor) -> bool:

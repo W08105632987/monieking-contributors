@@ -20,7 +20,7 @@ export default function WithdrawalsPage() {
       ) : (
         <ViewAll items={data.items} startOpen render={(w) => { const t = WD_TONE[w.status]; return (
           <Card key={w.id}>
-            <div className="flex items-start justify-between"><div><p className="text-xs font-semibold text-green-500 dark:text-night-300">{dShort(w.created_at)}</p><p className="text-lg font-extrabold text-green-900 dark:text-white">{formatNaira(w.amount_kobo)}</p></div><Pill tone={t.tone}>{t.label}</Pill></div>
+            <div className="flex items-start justify-between"><div><p className="text-xs font-semibold text-green-500 dark:text-night-300">{w.kind === 'closure' ? 'Membership closing · ' : ''}{dShort(w.created_at)}</p><p className="text-lg font-extrabold text-green-900 dark:text-white">{formatNaira(w.amount_kobo)}</p></div><Pill tone={t.tone}>{t.label}</Pill></div>
             <p className="mt-1 text-xs text-green-700 dark:text-night-200">Charge {formatNaira(w.charge_kobo)} · you receive {formatNaira(w.net_kobo)}</p>
             {w.account && <p className="text-xs text-green-600 dark:text-night-300">To {w.account.account_name} · {w.account.bank_name} {w.account.account_number}</p>}
             {w.status === 'pending' && (<>

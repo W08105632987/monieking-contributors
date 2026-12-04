@@ -24,6 +24,7 @@ export default function OfficerEarningsPage() {
   const [amount, setAmount] = useState('')
   const [asking, setAsking] = useState(false)
   const [sending, setSending] = useState(false)
+  const [dest, setDest] = useState<'bank' | 'wallet'>('bank')
 
   const { data, isLoading, error } = useQuery({ queryKey: ['officer-earnings-me'], queryFn: async () => (await api.get<Earnings>('/officer-earnings/me')).data })
 
@@ -31,9 +32,11 @@ export default function OfficerEarningsPage() {
     if (!data) return
     setSending(true)
     try {
-      await withPin((pin) => api.post('/officer-earnings/me/payout', { amount_naira: amount ? Number(amount) : null, pin }),
-        { title: 'Request payout', message: `Enter your PIN to request ${amount ? `₦${Number(amount).toLocaleString()}` : formatNaira(data.available_kobo)}.`, skipKyc: true })
-      toast.success('Payout requested. You will be notified when it is sent.')
+      const what = amount ? `₦${Number(amount).toLocaleString()}` : formatNaira(data.available_kobo)
+      await withPin((pin) => api.post(dest === 'wallet' ? '/officer-earnings/me/to-wallet' : '/officer-earnings/me/payout', { amount_naira: amount ? Number(amount) : null, pin }),
+        { title: dest === 'wallet' ? 'Move to my wallet' : 'Request payout', message: `Enter your PIN to ${dest === 'wallet' ? 'move' : 'request'} ${what}.`, skipKyc: true })
+      toast.success(dest === 'wallet' ? `${what} is now in your wallet and ready to spend on services.` : 'Payout requested. You will be notified when it is sent.')
+      qc.invalidateQueries({ queryKey: ['wallet'] })
       setAsking(false); setAmount('')
       qc.invalidateQueries({ queryKey: ['officer-earnings-me'] })
     } catch (e) {
@@ -69,13 +72,17 @@ export default function OfficerEarningsPage() {
                 <button disabled={data.available_kobo <= 0} onClick={() => setAsking(true)} className="mt-4 w-full rounded-full bg-amber-400 py-3 text-sm font-bold text-green-950 disabled:opacity-40">Request payout</button>
               ) : (
                 <div className="mt-4 space-y-2">
+                  <div className="grid grid-cols-2 gap-2 text-xs font-bold">
+                    {([['bank', 'To my bank'], ['wallet', 'To my wallet']] as const).map(([k, l]) => <button key={k} onClick={() => setDest(k)} className={`rounded-full py-2 ${dest === k ? 'bg-amber-400 text-green-950' : 'border border-white/30 text-white'}`}>{l}</button>)}
+                  </div>
+                  {dest === 'wallet' && <p className="text-[11px] text-green-200">Instant. Use it to buy airtime, data, electricity and other services. Pay with commission alone, or top up your wallet with part of it.</p>}
                   <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} inputMode="decimal" placeholder={`Amount in ₦ (empty = all ${formatNaira(data.available_kobo)})`}
                     className="w-full rounded-xl bg-white/10 px-4 py-3 text-sm text-white placeholder:text-green-200 focus:outline-none focus:ring-2 focus:ring-amber-300" />
                   <div className="flex gap-2">
                     <button onClick={() => setAsking(false)} className="flex-1 rounded-full border border-white/30 py-3 text-sm font-bold">Cancel</button>
-                    <button disabled={sending} onClick={requestPayout} className="flex-1 rounded-full bg-amber-400 py-3 text-sm font-bold text-green-950 disabled:opacity-50">{sending ? 'Sending…' : 'Continue'}</button>
+                    <button disabled={sending} onClick={requestPayout} className="flex-1 rounded-full bg-amber-400 py-3 text-sm font-bold text-green-950 disabled:opacity-50">{sending ? 'Working. Please wait…' : dest === 'wallet' ? 'Move to wallet' : 'Continue'}</button>
                   </div>
-                  {!data.has_bank_details && <p className="text-xs text-amber-200">You have not set your bank details yet. Set them in your profile first, or this request will fail.</p>}
+                  {dest === 'bank' && !data.has_bank_details && <p className="text-xs text-amber-200">You have not set your bank details yet. Set them in your profile first, or this request will fail.</p>}
                 </div>
               )}
             </motion.div>

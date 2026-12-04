@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, CheckCircle2, XCircle, Clock, RotateCcw, History, ChevronRight, ShieldCheck, FileText, Receipt, Fingerprint } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, XCircle, Clock, RotateCcw, History, ChevronRight, ShieldCheck, FileText, Receipt, Fingerprint, Users, Landmark } from 'lucide-react'
 import { api } from '@/lib/api'
 import { formatNaira, timeAgo, cn } from '@/lib/utils'
 import { FallbackError } from '@/components/ui/FallbackError'
@@ -10,7 +10,7 @@ import { QuickActionsGrid } from '@/components/dashboard/QuickActionsGrid'
 /** One row of the unified feed served by GET /history. */
 export interface HistoryItem {
   key: string
-  source: 'identity' | 'manual' | 'bill' | 'verification'
+  source: 'identity' | 'manual' | 'bill' | 'verification' | 'group' | 'withdrawal' | 'coop'
   id: string
   title: string
   category: string
@@ -22,16 +22,23 @@ export interface HistoryItem {
   expired?: boolean
 }
 
-type Filter = 'all' | 'verification' | 'identity' | 'manual' | 'bill'
+type Filter = 'all' | 'verification' | 'identity' | 'manual' | 'bill' | 'group' | 'withdrawal' | 'coop'
+type StatusFilter = 'any' | 'completed' | 'pending' | 'failed'
+const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
+  { id: 'any', label: 'Any status' }, { id: 'completed', label: 'Successful' }, { id: 'pending', label: 'Pending' }, { id: 'failed', label: 'Failed' },
+]
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'verification', label: 'NIN / BVN checks' },
   { id: 'identity', label: 'Identity services' },
   { id: 'manual', label: 'Manual services' },
-  { id: 'bill', label: 'Bills' },
+  { id: 'bill', label: 'Bills & airtime' },
+  { id: 'group', label: 'Group contributions' },
+  { id: 'coop', label: 'Cooperative' },
+  { id: 'withdrawal', label: 'Withdrawals' },
 ]
 
-const SOURCE_ICON = { verification: Fingerprint, identity: ShieldCheck, manual: FileText, bill: Receipt } as const
+const SOURCE_ICON = { verification: Fingerprint, identity: ShieldCheck, manual: FileText, bill: Receipt, group: Users, withdrawal: Landmark, coop: Landmark } as const
 const STATUS_DOT = { completed: 'bg-green-500', pending: 'bg-amber-400', failed: 'bg-red-400', reversed: 'bg-amber-400' }
 const STATUS_ICON = { completed: CheckCircle2, pending: Clock, failed: XCircle, reversed: RotateCcw }
 const STATUS_LABEL = { completed: 'Completed', pending: 'Pending', failed: 'Failed', reversed: 'Refunded' }
@@ -42,13 +49,16 @@ export default function ServiceHistoryPage() {
   // (an officer viewing one customer). One feed, every service the customer has used.
   const { customerId } = useParams<{ customerId?: string }>()
   const [filter, setFilter] = useState<Filter>('all')
+  const [statusF, setStatusF] = useState<StatusFilter>('any')
+  const [limit, setLimit] = useState(30)
 
   const { data: items = [], isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ['service-history', customerId ?? 'self'],
     queryFn: async () => (await api.get<HistoryItem[]>('/history', { params: customerId ? { customer_id: customerId } : {} })).data,
   })
 
-  const shown = filter === 'all' ? items : items.filter(i => i.source === filter)
+  const matched = items.filter(i => (filter === 'all' || i.source === filter) && (statusF === 'any' || (statusF === 'failed' ? i.status === 'failed' || i.status === 'reversed' : i.status === statusF)))
+  const shown = matched.slice(0, limit)
 
   const target = (i: HistoryItem): string | null => {
     if (i.source === 'identity') return `/services/requests/${i.id}`
@@ -92,6 +102,14 @@ export default function ServiceHistoryPage() {
           >
             {f.label}
           </button>
+        ))}
+      </div>
+
+      <div className="flex gap-2 overflow-x-auto no-scrollbar px-4 pb-3">
+        {STATUS_FILTERS.map(f => (
+          <button key={f.id} onClick={() => setStatusF(f.id)}
+            className={cn('flex-shrink-0 px-3 py-1.5 rounded-full text-[11px] font-bold border',
+              statusF === f.id ? 'bg-amber-400 text-green-950 border-transparent' : 'bg-white dark:bg-night-700 text-green-700 dark:text-night-100 border-green-100 dark:border-night-500')}>{f.label}</button>
         ))}
       </div>
 
@@ -143,6 +161,7 @@ export default function ServiceHistoryPage() {
                 </Row>
               )
             })}
+            {matched.length > limit && <button onClick={() => setLimit(l => l + 30)} className="w-full rounded-xl border border-green-200 py-2.5 text-xs font-extrabold text-green-800 dark:border-night-400 dark:text-night-100">Show more ({matched.length - limit} left)</button>}
           </div>
         )}
       </div>

@@ -36,7 +36,7 @@ export interface LedgerEntry {
 
 export interface WithdrawalRow {
   id: string; amount_kobo: number; charge_kobo: number; net_kobo: number; status: 'pending' | 'paid' | 'rejected' | 'cancelled'
-  created_at: string; decided_at: string | null; reason: string | null; reference: string | null
+  created_at: string; decided_at: string | null; reason: string | null; reference: string | null; kind?: 'withdrawal' | 'closure'
   account: { bank_name: string | null; account_number: string; account_name: string } | null
 }
 
@@ -70,7 +70,7 @@ export interface LoanDetail extends LoanCard {
 }
 
 export interface CoopStatus {
-  enabled: boolean; access: boolean; test_mode: boolean; is_member: boolean; now: string; clock_offset_days: number
+  enabled: boolean; access: boolean; test_mode: boolean; is_member: boolean; membership_status?: 'closing' | 'closed'; now: string; clock_offset_days: number
   rules?: PublicRules; member?: MemberSummary; active_loan?: LoanCard | null; pending_invites?: number
   pending_consents?: number; offers_waiting?: number
   pilot?: { enabled: boolean; cap_kobo: number; received_kobo: number; remaining_kobo: number | null } | null

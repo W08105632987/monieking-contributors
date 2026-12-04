@@ -199,7 +199,7 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 
 export const inputCls = 'w-full rounded-xl border border-green-200 bg-white px-3 py-3 text-sm text-green-900 outline-none focus:border-green-500 dark:border-night-400 dark:bg-night-800 dark:text-white'
 
-export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Sheet({ open, onClose, title, children, top }: { open: boolean; onClose: () => void; title: string; children: ReactNode; top?: boolean }) {
   useEffect(() => {
     if (!open) return
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -210,10 +210,10 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
     <AnimatePresence>
       {open && (
         <>
-          <motion.div className="fixed inset-0 z-[10001] bg-green-950/60" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
+          <motion.div className={`fixed inset-0 bg-green-950/60 ${top ? 'z-[10011]' : 'z-[10001]'}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
           <motion.div
             role="dialog" aria-label={title}
-            className="fixed inset-x-0 bottom-0 z-[10002] mx-auto max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 pb-8 dark:bg-night-700"
+            className={`fixed inset-x-0 bottom-0 mx-auto ${top ? 'z-[10012]' : 'z-[10002]'} max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 pb-8 dark:bg-night-700`}
             {...sheetMotion}
             >
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-green-200 dark:bg-night-400" />

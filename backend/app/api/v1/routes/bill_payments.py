@@ -6,7 +6,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.dependencies import CustomerOrOfficer, DirectorOnly
+from app.core.dependencies import CustomerOrOfficer, DirectorOnly, ServiceBuyer
 from app.models.bill_payment import Biller, BillPaymentRequest, BillPaymentStatus, BillerCategory
 from app.models.identity_service import InitiatedBy
 from app.schemas.bill_payment import (
@@ -28,7 +28,7 @@ POLL_CHECK_GAP_SECONDS = 15
 
 
 @router.get("/health")
-async def bill_health(user: CustomerOrOfficer, category: str | None = None, db: AsyncSession = Depends(get_db)):
+async def bill_health(user: ServiceBuyer, category: str | None = None, db: AsyncSession = Depends(get_db)):
     """Success rate of each biller over the recent window (from real purchases) plus Monnify's own status page.
     The app shows these as the status bar on each biller and warns before a purchase on a biller below the threshold."""
     from app.services import bill_health_service as H
@@ -40,7 +40,7 @@ async def bill_health(user: CustomerOrOfficer, category: str | None = None, db: 
 
 
 @router.get("/health/{biller_id}")
-async def biller_health(biller_id: uuid.UUID, user: CustomerOrOfficer, db: AsyncSession = Depends(get_db)):
+async def biller_health(biller_id: uuid.UUID, user: ServiceBuyer, db: AsyncSession = Depends(get_db)):
     """The verdict for one biller, used right before a payment is confirmed."""
     from app.services import bill_health_service as H
     return {**await H.stat_for_biller(db, biller_id), "monnify": await H.monnify_status()}
@@ -112,7 +112,7 @@ async def admin_put_config(body: BillsConfigPatch, user: DirectorOnly, db: Async
 
 
 @router.post("/validate-phone")
-async def validate_phone(body: ValidatePhoneRequest, user: CustomerOrOfficer, db: AsyncSession = Depends(get_db)):
+async def validate_phone(body: ValidatePhoneRequest, user: ServiceBuyer, db: AsyncSession = Depends(get_db)):
     """Real number check: format, network from prefix, a mismatch against the
     chosen network, and (best effort) Monnify's own MSISDN validation."""
     phone = bill_config.normalize_phone(body.phone)
@@ -389,7 +389,7 @@ async def admin_profit(
 @router.post("/validate", response_model=ValidateBillResponse)
 async def validate(
     body: ValidateBillRequest,
-    user: CustomerOrOfficer,
+    user: ServiceBuyer,
     db: AsyncSession = Depends(get_db),
 ):
     try:
@@ -404,14 +404,16 @@ async def validate(
 @router.post("/pay", response_model=BillPaymentRequestItem, status_code=201)
 async def pay(
     body: PayBillRequest,
-    user: CustomerOrOfficer,
+    user: ServiceBuyer,
     customer_id: uuid.UUID | None = Query(None, description="Required when an officer is paying on a customer's behalf"),
     db: AsyncSession = Depends(get_db),
 ):
-    is_officer = user.role == "officer"
-    if is_officer and not customer_id:
-        raise HTTPException(status_code=400, detail="customer_id is required when an officer submits on a customer's behalf")
+    # An officer with a customer_id acts for that customer (zone-checked). Anyone else, an officer without one included, buys for themselves from their own wallet.
+    is_officer = user.role == "officer" and customer_id is not None and customer_id != user.id
 
+    from app.services.kyc_gate import require_buyer_kyc
+    if not is_officer:
+        require_buyer_kyc(user)
     if is_officer:
         from app.core.access import require_officer_zone_for
         await require_officer_zone_for(db, user, customer_id)   # only customers of the officer's own zone (S-17)
@@ -438,7 +440,7 @@ async def pay(
 
 
 @router.get("/requests/{request_id}", response_model=BillPaymentRequestItem)
-async def get_request(request_id: uuid.UUID, user: CustomerOrOfficer, db: AsyncSession = Depends(get_db)):
+async def get_request(request_id: uuid.UUID, user: ServiceBuyer, db: AsyncSession = Depends(get_db)):
     request = await db.get(BillPaymentRequest, request_id)
     if not request:
         raise HTTPException(status_code=404, detail="Request not found")
@@ -453,9 +455,9 @@ async def get_request(request_id: uuid.UUID, user: CustomerOrOfficer, db: AsyncS
     # customer_id, not just their own zone's — narrowing this check
     # further than that would be inconsistent with how /pay itself
     # already works).
-    if user.role == "customer" and request.customer_id != user.id:
+    if user.role in ("customer", "service_worker") and request.customer_id != user.id:
         raise HTTPException(status_code=403, detail="Not your request")
-    if user.role == "officer":
+    if user.role == "officer" and request.customer_id != user.id:
         from app.core.access import require_officer_zone_for
         await require_officer_zone_for(db, user, request.customer_id)   # an officer sees only their own zone's customers
 

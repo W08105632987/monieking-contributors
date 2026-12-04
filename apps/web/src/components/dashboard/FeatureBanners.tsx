@@ -9,8 +9,9 @@ const SHADOW = 'flex drop-shadow-[0_6px_10px_rgba(20,83,45,0.14)]'   // flex: th
  * One of them showing: a full-width banner. Both showing: two tiles side by side, the two facing top corners pressed in.
  * The row eases in once the answers arrive, so the page below slides down gently instead of jumping.
  */
-export function FeatureBanners() {
-  const coop = useCoopBannerShown()
+export function FeatureBanners({ groupsOnly = false }: { groupsOnly?: boolean } = {}) {
+  const coopAvail = useCoopBannerShown()
+  const coop = coopAvail && !groupsOnly
   const groups = useGroupsBannerShown()
   const both = coop && groups
   return (
