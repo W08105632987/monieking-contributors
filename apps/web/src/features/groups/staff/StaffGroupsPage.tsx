@@ -115,9 +115,11 @@ function Queue({ q, me }: { q: any; me?: { system_role: string; finance_roles: s
   const claim = useGAction((id: string) => post(`${A}/withdrawals/${id}/claim`), { success: 'You now own this request. Nothing has been paid yet.', onSuccess: () => setAsk(null) })
   const wallet = useGAction((id: string) => post(`${A}/withdrawals/${id}/pay-wallet`, {}), { success: 'Paid into the wallet', onSuccess: () => setAsk(null) })
   const exd = useGAction((v: { id: string; approve: boolean; reason: string }) => post(`${A}/exceptions/${v.id}/decision`, v), { success: 'Recorded', onSuccess: () => setExc(null) })
-  const sweepC = useGAction((v: { id: string; received: boolean }) => post(`${A}/treasury/sweeps/${v.id}/confirm`, { received: v.received }), { success: 'Recorded' })
-  const flag = useGAction((id: string) => post(`${A}/flags/${id}/review`), { success: 'Marked reviewed' })
-  const adj = useGAction((v: { id: string; approve: boolean; reason: string }) => post(`${A}/adjustments/${v.id}/decision`, v), { success: 'Recorded' })
+  const sweepC = useGAction((v: { id: string; received: boolean }) => post(`${A}/treasury/sweeps/${v.id}/confirm`, { received: v.received }), { success: 'Recorded', onSuccess: () => setAsk2(null) })
+  const flag = useGAction((id: string) => post(`${A}/flags/${id}/review`), { success: 'Marked reviewed', onSuccess: () => setAsk2(null) })
+  const adj = useGAction((v: { id: string; approve: boolean; reason: string }) => post(`${A}/adjustments/${v.id}/decision`, v), { success: 'Recorded', onSuccess: () => { setAsk2(null); setWhy('') } })
+  const [ask2, setAsk2] = useState<null | { kind: 'adj' | 'sweep' | 'flag'; item: any; yes?: boolean }>(null)
+  const [why, setWhy] = useState('')
   if (!q) return <Skel h="h-40" />
   const W = (w: any, actions: React.ReactNode) => (
     <Card key={w.id} className="!p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="text-[11px] font-semibold text-green-500">{w.group} · {w.ref_no}</p><p className="text-lg font-extrabold text-green-900 dark:text-white">{formatNaira(w.amount_kobo)}</p><p className="truncate text-xs text-green-700 dark:text-night-200">{w.purpose}</p></div>
@@ -145,14 +147,26 @@ function Queue({ q, me }: { q: any; me?: { system_role: string; finance_roles: s
       {!!q.accounts_to_verify.length && <SectionTitle>Payout accounts to check</SectionTitle>}
       <Capped items={q.accounts_to_verify} render={(b: any) => <Card key={b.id} className="!p-3"><p className="text-sm font-extrabold">{b.account_name}</p><p className="text-xs text-green-700">{b.group} · {b.bank_name} {b.account_masked} · {b.kind.replace('_', ' ')}</p><p className={`text-[11px] font-bold ${b.name_match ? 'text-green-700' : 'text-red-700'}`}>{b.name_match ? 'Bank name matches' : 'Bank name does NOT match'}</p><div className="mt-2">{btn(b.status === 'pending_review' ? 'Check it' : 'Second approval', () => setAcct(b))}</div></Card>} />
       {!!q.transfers_to_confirm.length && <SectionTitle>Transfers to confirm (someone else recorded them)</SectionTitle>}
-      <Capped items={q.transfers_to_confirm} render={(s: any) => <Card key={s.id} className="!p-3"><p className="text-sm font-extrabold">{formatNaira(s.amount_kobo)} {s.direction === 'to_bank' ? 'Monnify → bank' : 'bank → Monnify'}</p><p className="text-xs text-green-700">Ref {s.reference} · {s.transfer_date}</p><div className="mt-2 flex gap-2">{s.recorded_by !== user?.id ? [btn('It arrived', () => sweepC.mutate({ id: s.id, received: true })), btn('It did not', () => sweepC.mutate({ id: s.id, received: false }), 'r')] : <span className="text-[11px] text-green-600">A different person must confirm</span>}</div></Card>} />
+      <Capped items={q.transfers_to_confirm} render={(s: any) => <Card key={s.id} className="!p-3"><p className="text-sm font-extrabold">{formatNaira(s.amount_kobo)} {s.direction === 'to_bank' ? 'Monnify → bank' : 'bank → Monnify'}</p><p className="text-xs text-green-700">Ref {s.reference} · {s.transfer_date}</p><div className="mt-2 flex gap-2">{s.recorded_by !== user?.id ? [btn('It arrived', () => setAsk2({ kind: 'sweep', item: s, yes: true })), btn('It did not', () => setAsk2({ kind: 'sweep', item: s, yes: false }), 'r')] : <span className="text-[11px] text-green-600">A different person must confirm</span>}</div></Card>} />
       {!!q.adjustments_to_approve.length && <SectionTitle>Corrections to approve</SectionTitle>}
-      <Capped items={q.adjustments_to_approve} render={(a: any) => <Card key={a.id} className="!p-3"><p className="text-sm font-extrabold">{formatNaira(a.delta_kobo)}</p><p className="text-xs text-green-700">{a.reason}</p><div className="mt-2 flex gap-2">{btn('Approve', () => adj.mutate({ id: a.id, approve: true, reason: 'Checked' }))}{btn('Reject', () => adj.mutate({ id: a.id, approve: false, reason: 'Not accepted' }), 'r')}</div></Card>} />
+      <Capped items={q.adjustments_to_approve} render={(a: any) => <Card key={a.id} className="!p-3"><p className="text-sm font-extrabold">{formatNaira(a.delta_kobo)}</p><p className="text-xs text-green-700">{a.reason}</p><div className="mt-2 flex gap-2">{btn('Approve', () => { setWhy(''); setAsk2({ kind: 'adj', item: a, yes: true }) })}{btn('Reject', () => { setWhy(''); setAsk2({ kind: 'adj', item: a, yes: false }) }, 'r')}</div></Card>} />
       {!!q.flags.length && <SectionTitle>Flags</SectionTitle>}
-      <Capped items={q.flags} render={(f: any) => <Card key={f.id} className="!p-3"><p className="text-xs font-extrabold">{f.kind.replace(/_/g, ' ')}</p><p className="text-[11px] text-green-700 break-all">{JSON.stringify(f.detail)}</p><div className="mt-2">{btn('Mark reviewed', () => flag.mutate(f.id), 'o')}</div></Card>} />
+      <Capped items={q.flags} render={(f: any) => <Card key={f.id} className="!p-3"><p className="text-xs font-extrabold">{f.kind.replace(/_/g, ' ')}</p><p className="text-[11px] text-green-700 break-all">{JSON.stringify(f.detail)}</p><div className="mt-2">{btn('Mark reviewed', () => setAsk2({ kind: 'flag', item: f }), 'o')}</div></Card>} />
 
       <ReasonSheet title="Reject this request" open={!!rej} onClose={() => setRej(null)} busy={dec.isPending} danger onSend={(r) => dec.mutate({ id: rej.id, approve: false, reason: r })} />
       <ReasonSheet title={exc?.approve ? 'Approve the exception' : 'Decline the exception'} open={!!exc} onClose={() => setExc(null)} busy={exd.isPending} danger={!exc?.approve} onSend={(r) => exd.mutate({ id: exc.id, approve: exc.approve, reason: r })} />
+      <ActionSheet open={ask2?.kind === 'adj'} onClose={() => setAsk2(null)} title={ask2?.yes ? 'Approve this correction?' : 'Reject this correction?'} tone={ask2?.yes ? 'green' : 'red'}
+        confirm={ask2?.yes ? 'Approve correction' : 'Reject correction'} busy={adj.isPending} error={adj.error} disabled={why.trim().length < 3}
+        intro={ask2 && <>A correction of <b>{formatNaira(ask2.item.delta_kobo)}</b>: “{ask2.item.reason}”. Your reason is saved with the decision.</>}
+        onConfirm={() => ask2 && adj.mutate({ id: ask2.item.id, approve: !!ask2.yes, reason: why.trim() })}>
+        <Field label="Your reason"><textarea value={why} onChange={(e) => setWhy(e.target.value)} rows={3} className={inputCls} /></Field>
+      </ActionSheet>
+      <ActionSheet open={ask2?.kind === 'sweep'} onClose={() => setAsk2(null)} title={ask2?.yes ? 'Did the money arrive?' : 'Report: it did not arrive'} tone={ask2?.yes ? 'green' : 'red'}
+        confirm={ask2?.yes ? 'Yes, it arrived' : 'It did not arrive'} busy={sweepC.isPending} error={sweepC.error}
+        intro={ask2 && <>{formatNaira(ask2.item.amount_kobo)} {ask2.item.direction === 'to_bank' ? 'from Monnify to the bank' : 'from the bank to Monnify'} (ref {ask2.item.reference}). Check the bank or Monnify statement before you answer.</>}
+        onConfirm={() => ask2 && sweepC.mutate({ id: ask2.item.id, received: !!ask2.yes })} />
+      <ActionSheet open={ask2?.kind === 'flag'} onClose={() => setAsk2(null)} title="Mark this flag reviewed?" confirm="Mark reviewed" busy={flag.isPending} error={flag.error}
+        intro="This tells the other directors you have looked at it. It does not change any money." onConfirm={() => ask2 && flag.mutate(ask2.item.id)} />
       <ActionSheet open={ask?.kind === 'approve'} onClose={() => setAsk(null)} title="Approve this payout?" confirm="Yes, approve" busy={dec.isPending} error={dec.error}
         intro={ask && <>Approve <b>{formatNaira(ask.w.amount_kobo)}</b> for {ask.w.group} ({ask.w.purpose}). It then becomes ready for a director to claim and pay. You will be asked for your PIN.</>} onConfirm={() => ask && dec.mutate({ id: ask.w.id, approve: true })} />
       <ActionSheet open={ask?.kind === 'claim'} onClose={() => setAsk(null)} title="Claim this request?" confirm="Yes, claim it" busy={claim.isPending} error={claim.error}

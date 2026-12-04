@@ -1,4 +1,5 @@
 import { sheetMotion, overlayMotion } from '@/lib/motion'
+import { PreviewList } from '@/components/ui/RecordsModal'
 import { useState } from 'react'
 import { ask } from '@/lib/dialog'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -330,8 +331,7 @@ export default function CardDetailPage() {
         {isComplete && withdrawalHistory.length > 0 && !isFood && (
           <div className="mb-5">
             <p className="text-green-500 dark:text-night-200 text-xs font-bold uppercase tracking-widest mb-2 px-1">Withdrawal history</p>
-            <div className="space-y-2">
-              {withdrawalHistory.map(w => (
+            <PreviewList title="Withdrawal history" items={withdrawalHistory} preview={3} render={(w) => (
                 <div key={w.id} className="bg-white dark:bg-night-700 rounded-2xl border border-green-100 dark:border-night-500 p-4">
                   <div className="flex items-start justify-between mb-1">
                     <p className="text-green-900 dark:text-white font-bold text-sm">{formatNaira(w.net_payable_kobo)}</p>
@@ -362,8 +362,7 @@ export default function CardDetailPage() {
                     </button>
                   )}
                 </div>
-              ))}
-            </div>
+            )} />
           </div>
         )}
 

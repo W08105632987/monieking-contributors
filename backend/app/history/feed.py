@@ -88,6 +88,13 @@ def coop_withdrawal_item(w) -> dict:
             "detail": (w.reason if status == "failed" else None)}
 
 
+def coop_wallet_item(t) -> dict:
+    out = _v(t.type) == "debit"
+    return {"key": f"coopw:{t.id}", "source": "coop", "id": str(t.id), "title": t.description or "Cooperative", "category": "coop",
+            "status": "completed", "amount_kobo": t.amount_kobo or 0, "created_at": _iso(t.created_at), "direction": "out" if out else "in",
+            "detail": None}
+
+
 def merge(items: list[dict], limit: int) -> list[dict]:
     return sorted(items, key=lambda i: i["created_at"], reverse=True)[:limit]
 

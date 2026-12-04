@@ -223,7 +223,7 @@ export default function OfficerDashboardPage() {
 
       <div className="flex-1 overflow-y-auto pb-safe-nav px-4">
         <SetupChecklist />
-        <FeatureBanners groupsOnly />
+        <FeatureBanners />
 
         {affiliated && (
           <button onClick={() => navigate('/officer/earnings')} className="mb-4 flex w-full items-center gap-3 rounded-2xl bg-green-900 p-4 text-left text-white shadow-card dark:bg-night-600 active:scale-[0.99] transition">

@@ -356,27 +356,27 @@ export default function App() {
             <Route path="/director/groups" element={<AuthGuard allowedRoles={['director', 'admin']}><GroupsStaffPage /></AuthGuard>} />
 
             {/* ── Cooperative (preview) ── */}
-            <Route path="/coop"                 element={<AuthGuard allowedRoles={['customer']}><CoopHomePage /></AuthGuard>} />
-            <Route path="/coop/join"            element={<AuthGuard allowedRoles={['customer']}><CoopJoinPage /></AuthGuard>} />
-            <Route path="/coop/transparency"    element={<AuthGuard allowedRoles={['customer']}><CoopTransparency /></AuthGuard>} />
+            <Route path="/coop"                 element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopHomePage /></AuthGuard>} />
+            <Route path="/coop/join"            element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopJoinPage /></AuthGuard>} />
+            <Route path="/coop/transparency"    element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopTransparency /></AuthGuard>} />
             <Route path="/coop/loans"           element={<AuthGuard allowedRoles={['customer']}><CoopLoansPage /></AuthGuard>} />
             <Route path="/coop/loans/new"       element={<AuthGuard allowedRoles={['customer']}><CoopNewLoanPage /></AuthGuard>} />
-            <Route path="/coop/bank" element={<AuthGuard allowedRoles={['customer']}><CoopBankPage /></AuthGuard>} />
-            <Route path="/coop/next-of-kin" element={<AuthGuard allowedRoles={['customer']}><CoopKinPage /></AuthGuard>} />
-            <Route path="/coop/close" element={<AuthGuard allowedRoles={['customer']}><CoopClosePage /></AuthGuard>} />
-            <Route path="/coop/complaints/:id" element={<AuthGuard allowedRoles={['customer']}><CoopComplaintThreadPage /></AuthGuard>} />
-            <Route path="/coop/withdrawals" element={<AuthGuard allowedRoles={['customer']}><CoopWithdrawalsPage /></AuthGuard>} />
+            <Route path="/coop/bank" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopBankPage /></AuthGuard>} />
+            <Route path="/coop/next-of-kin" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopKinPage /></AuthGuard>} />
+            <Route path="/coop/close" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopClosePage /></AuthGuard>} />
+            <Route path="/coop/complaints/:id" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopComplaintThreadPage /></AuthGuard>} />
+            <Route path="/coop/withdrawals" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopWithdrawalsPage /></AuthGuard>} />
             <Route path="/coop/loans/history" element={<AuthGuard allowedRoles={['customer']}><CoopLoanHistoryPage /></AuthGuard>} />
-            <Route path="/coop/complaints" element={<AuthGuard allowedRoles={['customer']}><CoopComplaintsPage /></AuthGuard>} />
-            <Route path="/coop/consents" element={<AuthGuard allowedRoles={['customer']}><CoopConsentsPage /></AuthGuard>} />
-            <Route path="/coop/dividends" element={<AuthGuard allowedRoles={['customer']}><CoopMyDividendsPage /></AuthGuard>} />
-            <Route path="/coop/statement" element={<AuthGuard allowedRoles={['customer']}><CoopStatementPage /></AuthGuard>} />
+            <Route path="/coop/complaints" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopComplaintsPage /></AuthGuard>} />
+            <Route path="/coop/consents" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopConsentsPage /></AuthGuard>} />
+            <Route path="/coop/dividends" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopMyDividendsPage /></AuthGuard>} />
+            <Route path="/coop/statement" element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopStatementPage /></AuthGuard>} />
             <Route path="/coop/loans/:id"       element={<AuthGuard allowedRoles={['customer']}><CoopLoanDetailPage /></AuthGuard>} />
             <Route path="/coop/pool"            element={<AuthGuard allowedRoles={['customer']}><CoopPoolPage /></AuthGuard>} />
-            <Route path="/coop/invites/:id"     element={<AuthGuard allowedRoles={['customer']}><CoopInvitePage /></AuthGuard>} />
+            <Route path="/coop/invites/:id"     element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopInvitePage /></AuthGuard>} />
             <Route path="/coop/members/:id"     element={<AuthGuard allowedRoles={['customer', 'director']}><CoopMemberProfile /></AuthGuard>} />
-            <Route path="/coop/dividend"        element={<AuthGuard allowedRoles={['customer']}><CoopDividendPage /></AuthGuard>} />
-            <Route path="/coop/me"              element={<AuthGuard allowedRoles={['customer']}><CoopMePage /></AuthGuard>} />
+            <Route path="/coop/dividend"        element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopDividendPage /></AuthGuard>} />
+            <Route path="/coop/me"              element={<AuthGuard allowedRoles={['customer', 'officer', 'service_worker']}><CoopMePage /></AuthGuard>} />
             <Route path="/director/funding-fees" element={<AuthGuard allowedRoles={['director']}><FundingFeesPage /></AuthGuard>} />
             <Route path="/director/accounting" element={<AuthGuard allowedRoles={['director']}><AccountingPage /></AuthGuard>} />
             <Route path="/director/monnify" element={<AuthGuard allowedRoles={['director']}><MonnifyCenterPage /></AuthGuard>} />

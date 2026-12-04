@@ -73,8 +73,9 @@ export const BottomNav = forwardRef<HTMLElement>(function BottomNav(_props, ref)
   const user = useAuthStore((s) => s.user)
   const unreadCount = useNotificationsStore((s) => s.unreadCount)
 
-  const inCoop = user?.role === 'customer' && (location.pathname === '/coop' || location.pathname.startsWith('/coop/'))
-  const rawNav = inCoop ? coopNav : (navByRole[user?.role ?? 'customer'] ?? customerNav)
+  const inCoop = (user?.role === 'customer' || user?.role === 'officer' || user?.role === 'service_worker') && (location.pathname === '/coop' || location.pathname.startsWith('/coop/'))
+  // Loans and guarantors are for customers only; officers and workers can join, contribute, withdraw and share dividends.
+  const rawNav = inCoop ? (user?.role === 'customer' ? coopNav : coopNav.filter((i) => !['/coop/loans', '/coop/pool'].includes(i.href))) : (navByRole[user?.role ?? 'customer'] ?? customerNav)
   // Company workers work on the company account: no wallet, so no Earnings tab.
   const navItems = user?.role === 'service_worker' && user.worker_type === 'company'
     ? rawNav.filter((item) => item.href !== '/worker/earnings')

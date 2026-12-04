@@ -42,13 +42,17 @@ async def notify(db: AsyncSession, user_id, title: str, body: str, link: str = "
         log.warning("coop notification failed", exc_info=True)
 
 
+# Customers, officers and service workers may join the cooperative (loans and guaranteeing stay customer-only).
+COOP_ROLES = (UserRole.CUSTOMER, UserRole.OFFICER, UserRole.SERVICE_WORKER)
+
+
 # ── access ────────────────────────────────────────────────────────────────
 async def has_access(db: AsyncSession, rules: Rules, user: User) -> bool:
     if not rules.get("coop_enabled"):
         return False
     if not rules.get("coop_pilot_only"):
-        return user.role == UserRole.CUSTOMER
-    if user.role != UserRole.CUSTOMER:
+        return user.role in COOP_ROLES
+    if user.role not in COOP_ROLES:
         return False
     return (await db.get(CoopPilotMember, user.id)) is not None
 

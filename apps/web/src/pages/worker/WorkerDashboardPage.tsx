@@ -300,7 +300,7 @@ export default function WorkerDashboardPage() {
             <span className="mt-2 inline-block rounded-full bg-amber-400 px-3 py-1 text-[11px] font-extrabold text-green-950">Complete KYC</span>
           </button>
         )}
-        <FeatureBanners groupsOnly />
+        <FeatureBanners />
         {/* Referral Card */}
         {user?.referral_code && (
           <div className="p-3.5 rounded-2xl bg-gradient-to-r from-green-900 via-green-950 to-green-900 text-white flex items-center justify-between shadow-sm border border-green-800">
