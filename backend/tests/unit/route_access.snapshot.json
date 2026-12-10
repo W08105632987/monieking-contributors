@@ -118,6 +118,8 @@
   "GET /api/v1/director-journal/directors": "director",
   "GET /api/v1/director-journal/{director_id}": "director",
   "GET /api/v1/director-journal/{director_id}/calendar": "director",
+  "GET /api/v1/director-todo": "director",
+  "GET /api/v1/director-todo/duties": "director",
   "GET /api/v1/director-zones/officers/{officer_id}/customers": "director",
   "GET /api/v1/director-zones/zones/{zone_id}/customers": "director",
   "GET /api/v1/director/accounting/expenses": "director",

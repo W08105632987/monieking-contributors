@@ -388,7 +388,7 @@ async def claim(db: AsyncSession, rules: Rules, director, wid) -> dict:
     if rules.get("block_claim_if_bank_short") and not w.is_test:
         room = await expected_bank_available(db, w.is_test, exclude_id=w.id)
         if room < w.net_kobo:
-            raise GroupError(f"The Cooperative bank is expected to hold {logic.naira(max(room, 0))} for group payouts but this needs {logic.naira(w.net_kobo)}. Move money from Monnify to the bank first and record it.", 409, "bank_short",
+            raise GroupError(f"The Cooperative bank is expected to hold {logic.naira(max(room, 0))} for group payouts but this needs {logic.naira(w.net_kobo)}. Move money from the collections account to the bank first and record it on the Money tab.", 409, "bank_short",
                              {"expected_available_kobo": max(room, 0), "needed_kobo": w.net_kobo})
     w.claimed_by, w.claimed_at = director.id, datetime.now(timezone.utc)
     _move(w, "processing")
@@ -399,18 +399,27 @@ async def claim(db: AsyncSession, rules: Rules, director, wid) -> dict:
 
 
 # ── 6. record the payment ──────────────────────────────────────────────────────────────────────────
+async def _pay_ref(db: AsyncSession, w: MgWithdrawal) -> str:
+    """The reference each payment ATTEMPT is booked under. The first attempt uses the request's own number, so every existing record is unchanged.
+    If a transfer fails (dispute resolved as transfer_failed) and the request is paid again, the new payment gets its own reference
+    (MGW-XXXX:p2, :p3 ...). The books refuse a repeated (group, reference, entry type), so without this a failed transfer could never be paid again."""
+    failed = int((await db.execute(select(func.count()).select_from(MgWithdrawalEvent).where(MgWithdrawalEvent.withdrawal_id == w.id, MgWithdrawalEvent.action == "dispute_transfer_failed"))).scalar_one())
+    return w.ref_no if failed == 0 else f"{w.ref_no}:p{failed + 1}"
+
+
 async def _book_payout(db: AsyncSession, g: MgGroup, w: MgWithdrawal, actor_id, *, treasury_lines: list[tuple[str, int]]) -> None:
     prefix = KIND_ENTRY[w.kind]
+    ref = await _pay_ref(db, w)
     member = w.member_user_id if w.kind != "withdrawal" else None
     if w.kind == "exit":
         ch = int(w.calc.get("group_exit_charge_kobo") or 0)
         if ch > 0:                                           # the leaving charge stays with the group: moved from the leaver's share to the group's
-            await ledger.post(db, g, entry_type="adjustment", delta=ch, reference=f"{w.ref_no}:xc+", note="Exit charge kept by the group", withdrawal_id=w.id, actor=actor_id)
-            await ledger.post(db, g, entry_type="adjustment", delta=-ch, reference=f"{w.ref_no}:xc-", member_user_id=w.member_user_id, note="Exit charge", withdrawal_id=w.id, actor=actor_id)
+            await ledger.post(db, g, entry_type="adjustment", delta=ch, reference=f"{ref}:xc+", note="Exit charge kept by the group", withdrawal_id=w.id, actor=actor_id)
+            await ledger.post(db, g, entry_type="adjustment", delta=-ch, reference=f"{ref}:xc-", member_user_id=w.member_user_id, note="Exit charge", withdrawal_id=w.id, actor=actor_id)
     if w.net_kobo:
-        await ledger.post(db, g, entry_type=f"{prefix}_net", delta=-w.net_kobo, reference=w.ref_no, member_user_id=member, withdrawal_id=w.id, actor=actor_id, note=w.purpose[:200])
+        await ledger.post(db, g, entry_type=f"{prefix}_net", delta=-w.net_kobo, reference=ref, member_user_id=member, withdrawal_id=w.id, actor=actor_id, note=w.purpose[:200])
     if w.fee_kobo:
-        await ledger.post(db, g, entry_type=f"{prefix}_fee", delta=-w.fee_kobo, reference=w.ref_no, member_user_id=member, withdrawal_id=w.id, actor=actor_id, note="Withdrawal charge")
+        await ledger.post(db, g, entry_type=f"{prefix}_fee", delta=-w.fee_kobo, reference=ref, member_user_id=member, withdrawal_id=w.id, actor=actor_id, note="Withdrawal charge")
     await ledger.post_treasury(db, f"{w.kind}_paid", treasury_lines, is_test=w.is_test, group_id=g.id, ref_type="withdrawal", ref_id=w.ref_no, actor=actor_id)
 
 
@@ -443,11 +452,11 @@ async def mark_paid(db: AsyncSession, rules: Rules, director, wid, *, bank_refer
         used = (await db.execute(select(MgWithdrawal.ref_no).where(MgWithdrawal.bank_reference == bank_reference, MgWithdrawal.id != w.id, MgWithdrawal.is_test.is_(False)))).first()
         if used:
             raise GroupError("That bank reference has already been used for another payment", 409, "duplicate_reference")
-    if (await db.execute(text("SELECT 1 FROM mg_journal WHERE group_id=:g AND reference=:r AND entry_type LIKE '%\\_net' LIMIT 1"), {"g": g.id, "r": w.ref_no})).first():
+    if (await db.execute(text("SELECT 1 FROM mg_journal WHERE group_id=:g AND reference=:r AND entry_type LIKE '%\\_net' LIMIT 1"), {"g": g.id, "r": await _pay_ref(db, w)})).first():
         raise GroupError("This payment has already been recorded", 409, "duplicate_payment")
     await _book_payout(db, g, w, director.id, treasury_lines=[("group_pools", -w.amount_kobo), ("coop_bank", -w.net_kobo), ("fees_payable", w.fee_kobo)])
     if w.fee_kobo:
-        await ledger.add_fee(db, kind="withdrawal_fee", amount=w.fee_kobo, reference=f"{w.ref_no}:fee", is_test=w.is_test, group_id=g.id, user_id=w.member_user_id or w.requested_by,
+        await ledger.add_fee(db, kind="withdrawal_fee", amount=w.fee_kobo, reference=f"{await _pay_ref(db, w)}:fee", is_test=w.is_test, group_id=g.id, user_id=w.member_user_id or w.requested_by,
                              source_type="withdrawal", source_id=w.ref_no, settle_required=True)
     w.bank_reference, w.payment_details, w.proof_ref = bank_reference, payment_details or None, proof_ref
     w.transfer_initiator_id, w.transfer_approver_id = uuid.UUID(str(transfer_initiator_id)), uuid.UUID(str(transfer_approver_id))
@@ -485,7 +494,7 @@ async def pay_to_wallet(db: AsyncSession, rules: Rules, director, wid, auth=None
     # the money leaves the group's share of Monnify; the charge becomes MonieKing's own income, the rest is now the member's wallet money
     await _book_payout(db, g, w, director.id, treasury_lines=[("group_pools", -w.amount_kobo), ("monnify_group", -w.amount_kobo)])
     if w.fee_kobo:
-        await ledger.add_fee(db, kind="withdrawal_fee", amount=w.fee_kobo, reference=f"{w.ref_no}:fee", is_test=w.is_test, group_id=g.id, user_id=w.member_user_id,
+        await ledger.add_fee(db, kind="withdrawal_fee", amount=w.fee_kobo, reference=f"{await _pay_ref(db, w)}:fee", is_test=w.is_test, group_id=g.id, user_id=w.member_user_id,
                              source_type="withdrawal", source_id=w.ref_no, settle_required=False)
     w.marked_paid_by, w.paid_at, w.confirmed_at = director.id, datetime.now(timezone.utc), datetime.now(timezone.utc)
     w.confirmed_by = w.member_user_id
@@ -557,15 +566,20 @@ async def resolve_dispute(db: AsyncSession, rules: Rules, user, dispute_id, outc
 
 
 async def _reverse_payout(db: AsyncSession, g: MgGroup, w: MgWithdrawal, actor_id) -> None:
-    """The transfer did not happen: put the group's money, and the charge, back. The original entries stay; reversals are added."""
-    rows = (await db.execute(select(MgJournal).where(MgJournal.group_id == g.id, MgJournal.withdrawal_id == w.id, MgJournal.entry_type.like("%\\_net") | MgJournal.entry_type.like("%\\_fee")))).scalars().all()
+    """The transfer did not happen: put the group's money, and the charge, back. The original entries stay; reversals are added.
+    Only entries that have not been reversed already are reversed, so a second failed attempt can never reverse the first attempt again."""
+    ref = await _pay_ref(db, w)
+    already = select(MgJournal.reverses_id).where(MgJournal.reverses_id.is_not(None))
+    rows = (await db.execute(select(MgJournal).where(MgJournal.group_id == g.id, MgJournal.withdrawal_id == w.id, MgJournal.id.notin_(already),
+                                                      MgJournal.entry_type.like("%\\_net") | MgJournal.entry_type.like("%\\_fee")
+                                                      | ((MgJournal.entry_type == "adjustment") & MgJournal.reference.like("%:xc_"))))).scalars().all()
     for r in rows:
         await ledger.post(db, g, entry_type="payout_reversal", delta=-r.delta_kobo, reference=f"{w.ref_no}:rev:{r.id}", member_user_id=r.member_user_id, withdrawal_id=w.id,
                           actor=actor_id, note="Transfer did not complete", reverses_id=r.id)
     lines = [("group_pools", w.amount_kobo), ("coop_bank", w.net_kobo), ("fees_payable", -w.fee_kobo)] if w.destination == "bank" else [("group_pools", w.amount_kobo), ("monnify_group", w.amount_kobo)]
     await ledger.post_treasury(db, f"{w.kind}_reversed", lines, is_test=w.is_test, group_id=g.id, ref_type="withdrawal", ref_id=w.ref_no, actor=actor_id, note="Transfer did not complete")
     if w.fee_kobo:
-        await ledger.add_fee(db, kind="withdrawal_fee", amount=-w.fee_kobo, reference=f"{w.ref_no}:fee:rev", is_test=w.is_test, group_id=g.id, user_id=w.requested_by,
+        await ledger.add_fee(db, kind="withdrawal_fee", amount=-w.fee_kobo, reference=f"{ref}:fee:rev", is_test=w.is_test, group_id=g.id, user_id=w.requested_by,
                              source_type="withdrawal", source_id=w.ref_no, settle_required=(w.destination == "bank"))
 
 

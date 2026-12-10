@@ -1,7 +1,8 @@
 import { sheetMotion, overlayMotion } from '@/lib/motion'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { ArrowLeft, LogOut, Shield, Info } from 'lucide-react'
+import { ArrowLeft, LogOut, Info } from 'lucide-react'
+import { DutyBadges } from '@/components/director/DutyBadges'
 import { useAuthStore } from '@/store/auth.store'
 import { api } from '@/lib/api'
 import { formatDate } from '@/lib/utils'
@@ -92,9 +93,7 @@ export default function DirectorProfilePage() {
           </div>
           <p className="text-green-900 dark:text-white font-extrabold text-lg">{user.full_name}</p>
           <p className="text-green-500 dark:text-night-200 text-sm">{user.phone_number}</p>
-          <span className="inline-flex items-center gap-1 mt-2 text-xs font-bold bg-green-900 dark:bg-night-100 text-amber-400 dark:text-night-100 px-3 py-1 rounded-full">
-            <Shield className="w-3 h-3" /> Director
-          </span>
+          <DutyBadges userId={user.id} className="mt-3 flex flex-col items-center [&>div]:justify-center" />
         </div>
 
         <div className="bg-white dark:bg-night-700 rounded-2xl border border-green-100 dark:border-night-500 shadow-card p-4 mb-4">

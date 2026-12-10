@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { BadgeCheck, Check, ChevronRight, KeyRound, Lock, Rocket } from 'lucide-react'
 import { useAuthStore } from '@/store/auth.store'
 import { cn } from '@/lib/utils'
+import { refreshProfile } from '@/lib/refreshProfile'
 import { PinSheet, WithdrawalPasswordSheet } from './SecuritySheets'
 
 /** What a new customer or officer still has to do before the account is fully set up. Disappears when all done. */
@@ -11,6 +12,16 @@ export function SetupChecklist() {
   const nav = useNavigate()
   const user = useAuthStore((s) => s.user)
   const [sheet, setSheet] = useState<null | 'pin' | 'withdraw'>(null)
+
+  // The copy of the profile saved on this device can be out of date (a step finished in another tab or on another
+  // phone, or an old save). Whenever the banner appears with steps still open, check with the server once so it
+  // never nags about something that is already done.
+  const stillOpen = !!user && (user.role === 'customer' || user.role === 'officer')
+    && !((user.nin_linked || user.bvn_linked) && user.has_payment_pin && user.has_withdrawal_password)
+  useEffect(() => {
+    if (stillOpen) void refreshProfile()
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!user || (user.role !== 'customer' && user.role !== 'officer')) return null
 
   const items = [

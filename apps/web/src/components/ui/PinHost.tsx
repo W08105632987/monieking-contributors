@@ -200,7 +200,8 @@ export function PinHost() {
     setBusy(true); setErr('')
     try {
       await api.post(mode === 'reset' ? '/auth/reset-pin' : '/auth/set-pin', mode === 'reset' ? { pin, login_password: loginPw } : { pin })
-      if (user) setUser({ ...user, has_payment_pin: true })
+      const latest = useAuthStore.getState().user   // the profile as it is now, not the snapshot from when this opened
+      if (latest) setUser({ ...latest, has_payment_pin: true })
       finish(pin)
     } catch (e) { setErr(getErrorMessage(e)) } finally { setBusy(false) }
   }

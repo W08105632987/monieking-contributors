@@ -39,7 +39,7 @@ async def record_sweep(db: AsyncSession, rules: Rules, user, *, direction: str, 
     bal = await ledger.treasury_balances(db, is_test)
     src = "monnify_group" if direction == "to_bank" else "coop_bank"
     if not is_test and bal[src] < amount_kobo:
-        raise GroupError(f"The system expects only {logic.naira(max(bal[src], 0))} to be in {'Monnify' if direction == 'to_bank' else 'the Cooperative bank'} for groups. Check the amount.", 409, "more_than_expected")
+        raise GroupError(f"The system expects only {logic.naira(max(bal[src], 0))} to be in {'the collections account' if direction == 'to_bank' else 'the Cooperative bank'} for groups. Check the amount.", 409, "more_than_expected")
     if not is_test and (await db.execute(select(MgSweep.id).where(MgSweep.reference == reference.strip(), MgSweep.is_test.is_(False)))).first():
         raise GroupError("That transfer reference has already been recorded", 409, "duplicate_reference")
     s = MgSweep(direction=direction, amount_kobo=amount_kobo, transfer_date=transfer_date, reference=reference.strip(), proof_ref=proof_ref.strip(), note=note, recorded_by=user.id, is_test=is_test)

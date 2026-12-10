@@ -40,7 +40,16 @@ async def get_my_profile(current_user: CurrentUser, db: AsyncSession = Depends(g
     # Shared with /auth/login, /auth/register, /auth/refresh — see
     # build_user_response's docstring in user_service.py for why this
     # can't just be UserResponse.model_validate(current_user).
-    return await build_user_response(db, current_user)
+    #
+    # This is the endpoint the app calls on every page load to learn "who am I and what have I finished", so it
+    # must NEVER answer from the 30-second user cache. A request that read the row just before someone set their
+    # PIN (or finished KYC) can write the old row back into the cache AFTER set-pin cleared it; /me then reported
+    # "no PIN yet" and the set-up banner came back on refresh. One primary-key read here makes /me always current.
+    fresh = await db.get(User, current_user.id)
+    if fresh is not None:
+        # Drop any stale copy so the next request rebuilds it from the row we just read.
+        await invalidate_user_cache(str(current_user.id))
+    return await build_user_response(db, fresh or current_user)
 
 
 @router.patch("/me", response_model=UserResponse)

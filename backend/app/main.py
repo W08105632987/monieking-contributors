@@ -247,6 +247,7 @@ from app.api.v1.routes.service_templates import router as service_templates_rout
 from app.api.v1.routes.coop import router as coop_router
 from app.api.v1.routes.groups import router as groups_router
 from app.api.v1.routes.groups_staff import router as groups_staff_router
+from app.api.v1.routes.director_todo import router as director_todo_router
 from app.api.v1.routes.coop_admin import router as coop_admin_router
 from app.api.v1.routes.coop_admin_more import router as coop_admin_more_router
 from app.api.v1.routes.coop_more import router as coop_more_router
@@ -298,6 +299,7 @@ app.include_router(history_router, prefix=PREFIX)
 app.include_router(provider_router, prefix=PREFIX)
 app.include_router(coop_admin_router, prefix=PREFIX)  # before coop_router: fixed /coop/admin paths first
 app.include_router(groups_staff_router, prefix=PREFIX)  # MonieKing Groups: staff side first, fixed /groups-admin paths
+app.include_router(director_todo_router, prefix=PREFIX)  # director to-do list and duty badges
 app.include_router(groups_router, prefix=PREFIX)
 app.include_router(coop_admin_more_router, prefix=PREFIX)
 app.include_router(coop_router, prefix=PREFIX)

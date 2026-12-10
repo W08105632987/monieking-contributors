@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { api, getErrorMessage } from '@/lib/api'
 import { useAuthStore } from '@/store/auth.store'
+import { refreshProfile } from '@/lib/refreshProfile'
 import { PinFields } from '@/components/ui/PinHost'
 import { PasswordInput } from '@/components/ui/PasswordInput'
 
@@ -42,10 +43,24 @@ export function PinSheet({ onClose }: { onClose: () => void }) {
     setBusy(true); setErr('')
     try {
       await api.post('/auth/set-pin', { pin, ...(has ? { current_pin: current } : {}) })
-      if (user) setUser({ ...user, has_payment_pin: true })
+      // Build on the profile as it is NOW, not the snapshot from when this sheet opened.
+      const latest = useAuthStore.getState().user
+      if (latest) setUser({ ...latest, has_payment_pin: true })
       setDone(true)
       setTimeout(onClose, 1100)
-    } catch (e) { setErr(getErrorMessage(e)) } finally { setBusy(false) }
+    } catch (e) {
+      setErr(getErrorMessage(e))
+      // If this screen thought there was no PIN yet, it may simply be out of date (the PIN was already saved, from
+      // another tab or device, or by an earlier tap). Ask the server; if a PIN exists, switch this sheet to
+      // "Change payment PIN" and let the banner tick off, instead of leaving them stuck on a confusing error.
+      if (!has) {
+        const fresh = await refreshProfile()
+        if (fresh?.has_payment_pin) {
+          setErr('You already have a payment PIN. Type your current PIN to change it.')
+          setPin(''); setAgain('')
+        }
+      }
+    } finally { setBusy(false) }
   }
   return (
     <Sheet title={has ? 'Change payment PIN' : 'Set up payment pin'} onClose={onClose}
@@ -67,7 +82,6 @@ export function PinSheet({ onClose }: { onClose: () => void }) {
 
 /** First-time set (no current password to verify). Changing it later stays in the profile page. */
 export function WithdrawalPasswordSheet({ onClose }: { onClose: () => void }) {
-  const user = useAuthStore((s) => s.user)
   const setUser = useAuthStore((s) => s.setUser)
   const [pw, setPw] = useState('')
   const [again, setAgain] = useState('')
@@ -83,10 +97,20 @@ export function WithdrawalPasswordSheet({ onClose }: { onClose: () => void }) {
     setBusy(true); setErr('')
     try {
       await api.post('/auth/set-withdrawal-password', { withdrawal_password: pw })
-      if (user) setUser({ ...user, has_withdrawal_password: true })
+      const latest = useAuthStore.getState().user
+      if (latest) setUser({ ...latest, has_withdrawal_password: true })
       setDone(true)
       setTimeout(onClose, 1100)
-    } catch (e) { setErr(getErrorMessage(e)) } finally { setBusy(false) }
+    } catch (e) {
+      setErr(getErrorMessage(e))
+      // Same idea as the PIN sheet: this sheet only ever sets the FIRST withdrawal password. If the server says one
+      // already exists, the screen was out of date. Re-sync so the banner ticks it off, and point them to the profile.
+      const fresh = await refreshProfile()
+      if (fresh?.has_withdrawal_password) {
+        setErr('You already set a withdrawal password. You can change it from your profile.')
+        setTimeout(onClose, 2200)
+      }
+    } finally { setBusy(false) }
   }
   return (
     <Sheet title="Set withdrawal password" onClose={onClose} sub="You will enter this every time you withdraw from your card or your cooperative. Keep it different from your login password and your PIN.">

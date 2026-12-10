@@ -11,6 +11,7 @@ import { cn, initials, formatDate } from '@/lib/utils'
 import type { User, Zone } from '@/types'
 import { PasswordInput } from '@/components/ui/PasswordInput'
 import { OfficerClassifyBanner } from '@/components/director/OfficerTypeModal'
+import { DutyBadges } from '@/components/director/DutyBadges'
 
 type StaffTab = 'officers' | 'directors'
 
@@ -19,7 +20,8 @@ function StaffRow({ member, onManage }: { member: User; onManage: () => void }) 
   const isOfficer = member.role === 'officer'
 
   return (
-    <div className="w-full flex items-center gap-3 py-3.5 border-b border-green-50 dark:border-night-600 last:border-0">
+    <div className="w-full border-b border-green-50 dark:border-night-600 last:border-0">
+    <div className="w-full flex items-center gap-3 py-3.5">
       <button
         onClick={() => isOfficer ? navigate(`/director/officers/${member.customer_number}`) : onManage()}
         className="flex-1 min-w-0 flex items-center gap-3 text-left active:bg-green-50/50 dark:bg-night-600/50 transition-all"
@@ -47,6 +49,8 @@ function StaffRow({ member, onManage }: { member: User; onManage: () => void }) 
       <button onClick={onManage} aria-label={`Manage ${member.full_name}`} className="flex-shrink-0 p-1">
         <MoreVertical className="w-4 h-4 text-green-300 dark:text-night-300" />
       </button>
+    </div>
+    {member.role === 'director' && <DutyBadges userId={member.id} className="pb-3 pl-[52px]" />}
     </div>
   )
 }

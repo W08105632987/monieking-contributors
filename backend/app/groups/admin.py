@@ -108,7 +108,7 @@ async def propose_adjustment(db: AsyncSession, rules: Rules, user, group_id, *, 
     if delta_kobo == 0 or len((reason or "").strip()) < 5:
         raise GroupError("Enter the correction amount and the reason")
     if asset_bucket not in ("monnify_group", "coop_bank"):
-        raise GroupError("Say whether the money is in Monnify or the Cooperative bank")
+        raise GroupError("Say whether the money is in the collections account or the Cooperative bank")
     g = await service.get_group(db, group_id)
     significant = abs(delta_kobo) >= rules.get("adjustment_significant_kobo")
     adj = MgAdjustment(group_id=g.id, member_user_id=member_user_id, delta_kobo=delta_kobo, reason=reason.strip(), significant=significant, created_by=user.id,

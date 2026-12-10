@@ -32,6 +32,7 @@ import { PageContentSkeleton } from '@/components/ui/PageContentSkeleton'
 // — it was the thing flashing on screen between the splash and the
 // real app on every cold PWA open. Detached entirely; "/" now behaves
 // exactly like the catch-all fallback.
+import { DirectorTodo } from '@/components/director/DirectorTodo'
 const TermsOfServicePage = lazy(() => import('@/pages/legal/TermsOfServicePage'))
 const PrivacyPolicyPage  = lazy(() => import('@/pages/legal/PrivacyPolicyPage'))
 const DeleteAccountPage = lazy(() => import('@/pages/legal/DeleteAccountPage'))
@@ -250,6 +251,8 @@ export default function App() {
 
   return (
     <>
+      {/* The director's to-do list: pops up once per login, collapses to a badge button, and updates itself while they work. */}
+      <DirectorTodo />
       {maint.on && staffSide && (
         <a href="/director/maintenance" className="fixed inset-x-0 top-0 z-[60] bg-red-600 py-1 text-center text-[11px] font-extrabold text-white">Maintenance is ON: customers are paused. Tap to turn off.</a>
       )}
