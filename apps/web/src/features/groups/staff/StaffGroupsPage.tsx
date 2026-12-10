@@ -9,7 +9,7 @@ import { bpsText, post, put, useGAction, useGQ } from '../api'
 import { ActionSheet, BigButton, Card, Empty, Field, GroupsPage, MoneyInput, MoreButton, Pill, SectionTitle, Sheet, Skel, Stat, Tabs, dShort, inputCls, toKobo, useCap } from '../ui'
 
 const A = '/groups-admin'
-type Tab = 'queue' | 'treasury' | 'settings' | 'freezes' | 'pilot'
+type Tab = 'queue' | 'treasury' | 'settings' | 'freezes' | 'roles' | 'pilot'
 
 /** MonieKing's side of Groups: approve and pay withdrawals, move and prove the money, change the rules, freeze a group. */
 export default function StaffGroupsPage() {
@@ -20,14 +20,62 @@ export default function StaffGroupsPage() {
   const open = q ? ['awaiting_director_approval', 'ready_to_claim', 'processing', 'open_disputes', 'limit_exceptions', 'accounts_to_verify', 'transfers_to_confirm', 'adjustments_to_approve', 'flags'].reduce((n, k) => n + (q[k]?.length ?? 0), 0) : 0
   return (
     <GroupsPage title="Groups: MonieKing desk" subtitle={me ? `${me.system_role}${me.finance_roles.length ? ' · ' + me.finance_roles.map((r) => r.replace('_', ' ')).join(', ') : ''}` : undefined} back="/director/dashboard">
-      <Tabs tabs={[{ key: 'queue', label: 'To do', badge: open }, { key: 'treasury', label: 'Money' }, { key: 'settings', label: 'Rules' }, { key: 'freezes', label: 'Freezes' }, ...(me?.system_role === 'director' ? [{ key: 'pilot' as const, label: 'Pilot' }] : [])]} value={tab} onChange={setTab} />
+      <Tabs tabs={[{ key: 'queue', label: 'To do', badge: open }, { key: 'treasury', label: 'Money' }, { key: 'settings', label: 'Rules' }, { key: 'freezes', label: 'Freezes' }, ...(me?.system_role === 'director' ? [{ key: 'roles' as const, label: 'Roles' }, { key: 'pilot' as const, label: 'Pilot' }] : [])]} value={tab} onChange={setTab} />
       {(tab === 'queue' || tab === 'treasury') && <label className="mb-3 flex items-center gap-2 text-xs font-bold text-green-800 dark:text-night-100"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} />Show real money (off = test money)</label>}
       {tab === 'queue' && <Queue q={q} me={me} />}
       {tab === 'treasury' && <Treasury live={live} />}
       {tab === 'settings' && <Settings director={me?.system_role === 'director'} />}
       {tab === 'freezes' && <Freezes />}
+      {tab === 'roles' && <Roles />}
       {tab === 'pilot' && <Pilot />}
     </GroupsPage>
+  )
+}
+
+/* ───────────── finance roles: which director may do which money job in Groups ───────────── */
+const FINANCE_ROLES: { key: string; label: string; what: string }[] = [
+  { key: 'finance_officer', label: 'Finance Officer', what: 'Moves group money between Monnify and the bank, verifies members\' payout accounts, proposes corrections and settles MonieKing\'s withdrawal charges.' },
+  { key: 'finance_supervisor', label: 'Finance Supervisor', what: 'The second pair of eyes: approves corrections, bank accounts and fee settlements, resolves disputes, reassigns claimed withdrawals and closes the day.' },
+  { key: 'accountant', label: 'Accountant', what: 'Records the bank-balance check, proposes corrections and closes the day.' },
+  { key: 'risk_officer', label: 'Risk Officer', what: 'Gives second-level approval on payout accounts, resolves disputes and approves withdrawal-limit exceptions.' },
+]
+
+function Roles() {
+  const { data: dirs } = useGQ<{ directors: { id: string; name: string }[] }>('role-directors', `${A}/directors`)
+  const { data } = useGQ<{ roles: { user_id: string; name: string; role: string }[] }>('roles', `${A}/staff-roles`)
+  const [removing, setRemoving] = useState<null | { id: string; name: string; role: string; label: string }>(null)
+  const grant = useGAction((v: { id: string; role: string }) => post(`${A}/staff-roles`, { user_id: v.id, role: v.role }), { success: 'Role given' })
+  const revoke = useGAction((v: { id: string; role: string }) => api.delete(`${A}/staff-roles/${v.id}/${v.role}`), { success: 'Role removed', onSuccess: () => setRemoving(null) })
+  const has = (id: string, role: string) => (data?.roles ?? []).some((r) => r.user_id === id && r.role === role)
+  return (
+    <div className="space-y-2 pb-6">
+      <p className="text-xs text-green-700 dark:text-night-200">Directors can already approve and pay group withdrawals. These four finance roles split the money work between different people, so no one person can move money and also approve it. Tap a role to give it to a director; tap again to take it away. Every change is recorded.</p>
+      {!dirs || !data ? <Skel h="h-40" /> : !dirs.directors.length ? <Empty icon={<span className="text-2xl">👤</span>} title="No directors" text="There are no director accounts to give roles to." /> : dirs.directors.map((d) => (
+        <Card key={d.id} className="!p-3">
+          <p className="mb-2 text-sm font-extrabold text-green-900 dark:text-white">{d.name}</p>
+          <div className="flex flex-wrap gap-2">
+            {FINANCE_ROLES.map((r) => {
+              const on = has(d.id, r.key)
+              return (
+                <button key={r.key} type="button" aria-pressed={on} disabled={grant.isPending || revoke.isPending}
+                  onClick={() => (on ? setRemoving({ id: d.id, name: d.name, role: r.key, label: r.label }) : grant.mutate({ id: d.id, role: r.key }))}
+                  className={`rounded-full border px-3 py-1 text-xs font-bold transition disabled:opacity-50 ${on ? 'border-green-700 bg-green-700 text-white' : 'border-green-300 text-green-800 dark:border-night-500 dark:text-night-100'}`}>
+                  {on ? '✓ ' : '+ '}{r.label}
+                </button>
+              )
+            })}
+          </div>
+        </Card>))}
+      <SectionTitle>What each role does</SectionTitle>
+      {FINANCE_ROLES.map((r) => (
+        <Card key={r.key} className="!p-3"><p className="text-sm font-extrabold text-green-900 dark:text-white">{r.label}</p><p className="mt-0.5 text-[11px] text-green-600 dark:text-night-200">{r.what}</p></Card>))}
+      <Sheet open={!!removing} onClose={() => setRemoving(null)} title="Take this role away?">
+        {removing && <div className="space-y-3">
+          <p className="text-sm text-green-800 dark:text-night-100"><b>{removing.name}</b> will no longer be a <b>{removing.label}</b>. Anything already waiting for them in that role stays in the queue.</p>
+          <BigButton loading={revoke.isPending} onClick={() => revoke.mutate({ id: removing.id, role: removing.role })}>Yes, take it away</BigButton>
+        </div>}
+      </Sheet>
+    </div>
   )
 }
 
