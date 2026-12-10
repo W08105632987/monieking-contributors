@@ -243,6 +243,7 @@
   "GET /api/v1/service-templates/{code}": "ANY LOGIN",
   "GET /api/v1/service-templates/{code}/admin": "admin,director",
   "GET /api/v1/settings": "admin,director",
+  "GET /api/v1/settings/company-year": "admin,director",
   "GET /api/v1/settings/food-card-window": "PUBLIC",
   "GET /api/v1/settings/rate-changes": "admin,director",
   "GET /api/v1/settings/registry": "admin,director",
@@ -617,6 +618,7 @@
   "PUT /api/v1/officer-earnings/customers/{customer_id}/commission-officer": "director",
   "PUT /api/v1/provider/admin/services/{code}": "director",
   "PUT /api/v1/seasonal": "director",
+  "PUT /api/v1/settings/company-year": "admin,director",
   "PUT /api/v1/sms/fee": "admin,director",
   "PUT /api/v1/system-alerts/email-switch": "director",
   "PUT /api/v1/verifications/admin/settings": "director"

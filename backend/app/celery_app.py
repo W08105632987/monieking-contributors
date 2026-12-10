@@ -2,8 +2,8 @@
 Celery app for MonieKing's scheduled jobs — first real use of the
 celery/redis dependencies that were already in requirements.txt but never
 wired up. Currently powers the deferred Food Card pricing mechanic:
-  - Dec 31, every year: notify all customers of tomorrow's rate change
-  - Jan 1, every year: apply the scheduled rate change
+  - The day before a change takes effect: notify all customers of tomorrow's rate change
+  - The day a change takes effect (the company year-start, set by a director): apply the scheduled rate change
 
 Run alongside the API in deployment:
   celery -A app.celery_app worker --loglevel=info
@@ -36,16 +36,18 @@ celery_app.conf.update(
 )
 
 celery_app.conf.beat_schedule = {
-    "notify-pending-rate-changes-dec-31": {
+    "notify-pending-rate-changes-daily": {
         "task": "app.tasks.pricing.notify_pending_rate_changes",
-        # 06:00 UTC on Dec 31 — gives the notification a full day of visibility
-        # before the change takes effect at midnight
-        "schedule": crontab(hour=6, minute=0, day_of_month=31, month_of_year=12),
+        # 06:00 UTC every day. A change takes effect on the company year-start (set by a director, not a fixed
+        # date), so this checks daily and only acts on a change that takes effect today or tomorrow: it gives the
+        # notification a full day of visibility before the change takes effect at midnight.
+        "schedule": crontab(hour=6, minute=0),
     },
-    "apply-pending-rate-changes-jan-1": {
+    "apply-pending-rate-changes-daily": {
         "task": "app.tasks.pricing.apply_pending_rate_changes",
-        # 00:05 UTC on Jan 1 — just after midnight
-        "schedule": crontab(hour=0, minute=5, day_of_month=1, month_of_year=1),
+        # 00:05 UTC every day, just after midnight: applies any change whose effective date has arrived
+        # (or passed, if a run was missed). It only ever acts once per change.
+        "schedule": crontab(hour=0, minute=5),
     },
     "system-health-check": {
         "task": "app.tasks.health_monitor.run_health_checks",

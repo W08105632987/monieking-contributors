@@ -18,6 +18,12 @@ class SystemConfigUpdate(BaseModel):
     value: str = Field(..., description="New value, stored as text (parsed by the consumer)")
 
 
+class CompanyYearUpdate(BaseModel):
+    """The company's official year. Both are a month and day as MM-DD (the year does not matter, it repeats every year)."""
+    year_end: str = Field(..., description="Last day of the company year, for example 12-31")
+    year_start: str | None = Field(None, description="First day of the next year. Blank or null means the day after the year-end.")
+
+
 # ── Deferred rate change ────────────────────────────────────────
 class RateChangeRequest(BaseModel):
     setting_key: str = Field(..., description="Currently only 'food_card_rate_kobo' supports deferral")

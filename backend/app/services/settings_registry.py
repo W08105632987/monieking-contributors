@@ -60,7 +60,7 @@ DEFS: list[Def] = [
     # ── Contribution cards ────────────────────────────────────────────────
     Def("food_card_rate_kobo", "contributions", "Food Card daily rate", "money", "100000", min=5000, max=100_000_000, deferred=True,
         what="The amount a customer contributes per day on a Food Card.",
-        effect="A change never touches cards that are already open. It is scheduled for the next 1 January, and every customer is notified the day before. You can edit or cancel a scheduled change until customers are notified."),
+        effect="A change never touches cards that are already open. It is scheduled for the start of the next company year (the date is set under Company Year on this page), and every customer is notified the day before. You can edit or cancel a scheduled change until customers are notified."),
     Def("food_card_open_from", "contributions", "Food Card enrollment opens", "date", "2026-01-01",
         what="The first day customers can open a Food Card.",
         effect="Before this date, customers see enrollment as closed and cannot open a Food Card. It must be on or before the closing date."),

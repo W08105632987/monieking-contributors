@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   ArrowLeft, Clock, Pencil, Ban, MapPin, Plus, Trash2, Users, Search, ChevronDown, Info,
-  AlertTriangle, ExternalLink, CreditCard, Wallet, Briefcase, Scale, ShieldCheck, MessageSquare, MessageCircle,
+  AlertTriangle, ExternalLink, CreditCard, Wallet, Briefcase, Scale, ShieldCheck, MessageSquare, MessageCircle, CalendarDays,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -13,6 +13,7 @@ import { api, getErrorMessage } from '@/lib/api'
 import { formatNaira, formatDate, nairaToKobo, koboToNaira } from '@/lib/utils'
 import type { PendingRateChange, RateChangePreview, Zone } from '@/types'
 import { CommunitySettings } from '@/components/director/CommunitySettings'
+import { CompanySettings } from '@/components/director/CompanySettings'
 
 function labelFor(key: string): string {
   if (key === 'food_card_rate_kobo') return 'Food Card daily rate'
@@ -32,7 +33,7 @@ interface Registry { groups: RegGroup[]; settings: RegSetting[]; retired: { key:
 
 const GROUP_ICONS: Record<string, LucideIcon> = {
   contributions: CreditCard, wallet: Wallet, workers: Briefcase, disputes: Scale,
-  verification: ShieldCheck, sms: MessageSquare, zones: MapPin, community: MessageCircle,
+  verification: ShieldCheck, sms: MessageSquare, zones: MapPin, community: MessageCircle, year: CalendarDays,
 }
 
 // ── Formatting: whole numbers only, time always as hours + minutes ──
@@ -517,10 +518,11 @@ export default function BusinessSettingsPage() {
   })
   const pendingByKey = new Map(rateChanges.filter(c => c.status === 'scheduled').map(c => [c.setting_key, c]))
 
-  const groups = useMemo(() => [...(registry?.groups ?? []), { id: 'zones', label: 'Officer Zones', blurb: 'The areas officers are assigned to.' }, { id: 'community', label: 'WhatsApp & Support', blurb: 'The WhatsApp pop-up customers see once, and the support phone number.' }], [registry])
+  const groups = useMemo(() => [...(registry?.groups ?? []), { id: 'year', label: 'Company Year', blurb: 'When the company year ends and the next one begins. Changes that wait for next year take effect then.' }, { id: 'zones', label: 'Officer Zones', blurb: 'The areas officers are assigned to.' }, { id: 'community', label: 'WhatsApp & Support', blurb: 'The WhatsApp pop-up customers see once, and the support phone number.' }], [registry])
   const q = query.trim().toLowerCase()
   const visible = (registry?.settings ?? []).filter(s =>
     (group === 'all' || group === s.group) && (!q || `${s.label} ${s.what}`.toLowerCase().includes(q)))
+  const showYear = (group === 'all' || group === 'year') && (!q || 'company year end start next year new year schedule effective'.includes(q))
   const showZones = (group === 'all' || group === 'zones') && (!q || 'zones officer areas'.includes(q))
   const showCommunity = (group === 'all' || group === 'community') && (!q || 'whatsapp community support contact phone group link'.includes(q))
 
@@ -562,7 +564,8 @@ export default function BusinessSettingsPage() {
               const items = visible.filter(s => s.group === g.id)
               const isZones = g.id === 'zones'
               const isCommunity = g.id === 'community'
-              if (isZones ? !showZones : isCommunity ? !showCommunity : items.length === 0) return null
+              const isYear = g.id === 'year'
+              if (isYear ? !showYear : isZones ? !showZones : isCommunity ? !showCommunity : items.length === 0) return null
               const Icon = GROUP_ICONS[g.id] ?? Info
               return (
                 <section key={g.id} className="mb-5">
@@ -573,14 +576,14 @@ export default function BusinessSettingsPage() {
                       <p className="text-green-500 dark:text-night-300 text-[11px]">{g.blurb}</p>
                     </div>
                   </div>
-                  {isZones ? <ZonesSection /> : isCommunity ? <CommunitySettings /> : items.map(s => (
+                  {isYear ? <CompanySettings /> : isZones ? <ZonesSection /> : isCommunity ? <CommunitySettings /> : items.map(s => (
                     <SettingCard key={s.key} s={s} allSettings={registry!.settings} pending={pendingByKey.get(s.key)}
                       isOpen={openKey === s.key} onToggle={() => setOpenKey(openKey === s.key ? null : s.key)} />
                   ))}
                 </section>
               )
             })}
-            {visible.length === 0 && !showZones && !showCommunity && <p className="text-green-400 dark:text-night-300 text-sm text-center py-8">No settings match “{query}”.</p>}
+            {visible.length === 0 && !showYear && !showZones && !showCommunity && <p className="text-green-400 dark:text-night-300 text-sm text-center py-8">No settings match “{query}”.</p>}
 
             {(registry?.retired.length ?? 0) > 0 && group === 'all' && !q && (
               <div className="rounded-2xl border border-dashed border-green-200 dark:border-night-500 p-4 mb-6">

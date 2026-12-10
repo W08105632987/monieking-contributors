@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,8 +9,9 @@ from app.core.dependencies import DirectorOrAdmin
 from app.models.settings import SystemConfig, PendingRateChange, PendingRateChangeStatus
 from app.schemas.settings import (
     SystemConfigItem, SystemConfigUpdate,
-    RateChangeRequest, RateChangePreview, PendingRateChangeResponse, RateChangeEditRequest,
+    RateChangeRequest, RateChangePreview, PendingRateChangeResponse, RateChangeEditRequest, CompanyYearUpdate,
 )
+from app.services import company_year as CY
 from app.services import settings_registry as REG
 from app.services.settings_service import get_config_value, set_config_value
 from app.utils.audit import log_action
@@ -20,10 +21,6 @@ router = APIRouter(prefix="/settings", tags=["settings"])
 # Keys that require the deferred-change flow instead of an immediate PATCH —
 # these affect a per-customer number that's already locked in for the year.
 DEFERRED_KEYS = {"food_card_rate_kobo"}
-
-
-def _next_jan_1(from_date: date) -> date:
-    return date(from_date.year + 1, 1, 1)
 
 
 # ── Plain immediate settings ────────────────────────────────────
@@ -79,6 +76,41 @@ async def settings_registry(director: DirectorOrAdmin, db: AsyncSession = Depend
     return {"groups": REG.GROUPS, "settings": items, "retired": [{"key": k, "why": v} for k, v in REG.RETIRED.items()]}
 
 
+async def _company_year_payload(db: AsyncSession, today: date) -> dict:
+    cy = await CY.load(db)
+    scheduled = (await db.execute(select(PendingRateChange).where(PendingRateChange.status == PendingRateChangeStatus.SCHEDULED))).scalars().all()
+    return {
+        "year_end": CY.fmt_md(cy.end),
+        "year_start": CY.fmt_md(cy.start),
+        "start_is_auto": cy.start_is_auto,
+        "next_year_start": CY.next_year_start(today, cy.start).isoformat(),
+        "scheduled_changes": [{"id": str(c.id), "setting_key": c.setting_key, "effective_date": c.effective_date.isoformat(),
+                               "customers_told": c.notified_at is not None} for c in scheduled],
+    }
+
+
+@router.get("/company-year")
+async def get_company_year(director: DirectorOrAdmin, db: AsyncSession = Depends(get_db)):
+    """The company's official year-end and year-start, which decide when "next year" changes take effect.
+    (The cooperative has its own year-end in the cooperative settings and does not use this.)"""
+    return await _company_year_payload(db, datetime.now(timezone.utc).date())
+
+
+@router.put("/company-year")
+async def set_company_year(body: CompanyYearUpdate, director: DirectorOrAdmin, db: AsyncSession = Depends(get_db)):
+    """Set the year-end (and optionally the year-start; blank means the day after the year-end). Changes already
+    scheduled for next year move to the new year-start, except ones customers were already told about."""
+    today = datetime.now(timezone.utc).date()
+    try:
+        cy = await CY.save(db, year_end=body.year_end, year_start=body.year_start, actor_id=director.id)
+    except CY.CompanyYearError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    result = await CY.redate_scheduled(db, today=today, start=cy.start, actor_id=director.id)
+    out = await _company_year_payload(db, today)
+    out.update(result)
+    return out
+
+
 @router.get("", response_model=list[SystemConfigItem])
 async def list_settings(director: DirectorOrAdmin, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(SystemConfig).order_by(SystemConfig.key))
@@ -98,7 +130,7 @@ async def update_setting(
             detail=(
                 f"'{key}' can't be changed immediately — it affects an already-locked-in "
                 "customer rate. Use POST /settings/rate-changes instead; the change will "
-                "take effect on the next January 1st."
+                "take effect when the next company year starts."
             ),
         )
     if key in REG.RETIRED:
@@ -139,7 +171,7 @@ async def preview_rate_change(
         raise HTTPException(status_code=404, detail="Unknown setting key")
 
     today = datetime.now(timezone.utc).date()
-    effective_date = _next_jan_1(today)
+    effective_date = await CY.next_effective_date(db, today)
 
     return RateChangePreview(
         setting_key=                     body.setting_key,
@@ -147,7 +179,7 @@ async def preview_rate_change(
         new_value_kobo=                  body.new_value_kobo,
         effective_date=                  effective_date,
         days_until_effective=            (effective_date - today).days,
-        customers_will_be_notified_on=   date(effective_date.year - 1, 12, 31),
+        customers_will_be_notified_on=   effective_date - timedelta(days=1),
     )
 
 
@@ -179,7 +211,7 @@ async def create_rate_change(
         )
 
     today = datetime.now(timezone.utc).date()
-    effective_date = _next_jan_1(today)
+    effective_date = await CY.next_effective_date(db, today)
 
     change = PendingRateChange(
         setting_key=        body.setting_key,
@@ -236,7 +268,7 @@ async def edit_rate_change(
         raise HTTPException(
             status_code=400,
             detail=(
-                "Customers were already notified of this change on Dec 31 — the number they were "
+                "Customers were already notified of this change — the number they were "
                 "told can't be silently changed now. Contact engineering to issue a correction notice instead."
             ),
         )
@@ -277,7 +309,7 @@ async def cancel_rate_change(
         raise HTTPException(
             status_code=400,
             detail=(
-                "Customers were already notified of this change on Dec 31 — it can no longer be "
+                "Customers were already notified of this change — it can no longer be "
                 "silently cancelled. Contact engineering to issue a correction notice instead."
             ),
         )
