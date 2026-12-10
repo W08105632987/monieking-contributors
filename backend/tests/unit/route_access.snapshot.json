@@ -180,6 +180,7 @@
   "GET /api/v1/groups-admin/treasury/revenue": "admin,director",
   "GET /api/v1/groups-admin/treasury/sweeps": "admin,director",
   "GET /api/v1/groups-admin/withdrawals/{wid}": "admin,director",
+  "GET /api/v1/groups-admin/withdrawals/{wid}/payout-account": "director",
   "GET /api/v1/groups/config": "ANY LOGIN",
   "GET /api/v1/groups/join/preview": "ANY LOGIN",
   "GET /api/v1/groups/mine": "ANY LOGIN",

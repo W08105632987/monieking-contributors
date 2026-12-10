@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { FastForward, RotateCcw } from 'lucide-react'
+import { Check, Copy, FastForward, Landmark, RotateCcw, ShieldCheck } from 'lucide-react'
 import { formatNaira } from '@/lib/utils'
 import { useAuthStore } from '@/store/auth.store'
 import { uploadDocument } from '@/lib/uploadDocument'
 import toast from '@/lib/notify'
-import { api } from '@/lib/api'
+import { api, getErrorMessage } from '@/lib/api'
 import { bpsText, post, put, useGAction, useGQ } from '../api'
 import { ActionSheet, BigButton, Card, Empty, Field, GroupsPage, MoneyInput, MoreButton, Pill, SectionTitle, Sheet, Skel, Stat, Tabs, dShort, inputCls, toKobo, useCap } from '../ui'
 
@@ -240,16 +240,77 @@ function PaidSheet({ w, onClose }: { w: any; onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const go = useGAction(() => post(`${A}/withdrawals/${w.id}/paid`, { bank_reference: f.ref, payment_details: f.details, proof_ref: f.proof, transfer_initiator_id: f.init, transfer_approver_id: f.appr }), { success: 'Recorded. The group has been asked to confirm.', onSuccess: onClose })
   const up = async (fl: FileList | null) => { if (!fl?.[0]) return; setBusy(true); try { setF({ ...f, proof: await uploadDocument(fl[0]) }) } catch { toast.error('Could not upload that file') } finally { setBusy(false) } }
+  const [showAcct, setShowAcct] = useState(false)
   return (
+    <>
     <Sheet open={!!w} onClose={onClose} title="Record the bank payment">
       {w && <div className="space-y-3">
         <p className="text-xs text-green-700 dark:text-night-200">Pay <b>{formatNaira(w.net_kobo)}</b> to {w.beneficiary?.account_name} ({w.beneficiary?.bank_name} {w.beneficiary?.account_masked}) through the Cooperative's banking channel first. Then record it here.</p>
+        <button type="button" onClick={() => setShowAcct(true)} className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-green-700 py-2.5 text-sm font-extrabold text-green-800 transition active:scale-[0.99] dark:border-green-400 dark:text-green-300"><Landmark className="h-4 w-4" />See payout details</button>
         <Field label="Bank transfer reference"><input value={f.ref} onChange={(e) => setF({ ...f, ref: e.target.value })} className={inputCls} /></Field>
         <Field label="Payment details"><input value={f.details} onChange={(e) => setF({ ...f, details: e.target.value })} className={inputCls} placeholder="Bank, date, time" /></Field>
         <Field label="Transfer receipt" hint="Required. No receipt, no payment."><input type="file" accept="image/*,application/pdf" onChange={(e) => up(e.target.files)} className="text-xs" />{busy && <span className="text-[11px]">Uploading…</span>}{f.proof && <span className="text-[11px] text-green-700">Attached ✓</span>}</Field>
         <Field label="Director who started the transfer"><select value={f.init} onChange={(e) => setF({ ...f, init: e.target.value })} className={inputCls}><option value="">Choose</option>{dirs?.directors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
         <Field label="Second director who approved it at the bank"><select value={f.appr} onChange={(e) => setF({ ...f, appr: e.target.value })} className={inputCls}><option value="">Choose</option>{dirs?.directors.filter((d) => d.id !== f.init).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
         <BigButton loading={go.isPending} disabled={!f.ref.trim() || !f.proof || !f.init || !f.appr} onClick={() => go.mutate(undefined)}>Mark as paid</BigButton></div>}
+    </Sheet>
+    <PayoutDetailsSheet w={w} open={showAcct && !!w} onClose={() => setShowAcct(false)} />
+    </>
+  )
+}
+
+/** The real account to send the money to. Only the director who claimed the payment can open it, and each look is recorded on the server. */
+function PayoutDetailsSheet({ w, open, onClose }: { w: any; open: boolean; onClose: () => void }) {
+  const { data, error, isLoading } = useGQ<{ ref_no: string; amount_kobo: number; bank_name: string; account_number: string; account_name: string; name_match: boolean }>(
+    'payout-account', `${A}/withdrawals/${w?.id}/payout-account`, undefined, open && !!w)
+  const [copied, setCopied] = useState<string | null>(null)
+  const copy = async (key: string, text: string, label: string) => {
+    try { await navigator.clipboard.writeText(text) } catch { toast.error('Could not copy. Press and hold the number to copy it.'); return }
+    setCopied(key); toast.success(`${label} copied`)
+    setTimeout(() => setCopied((c) => (c === key ? null : c)), 1800)
+  }
+  const copyBtn = (key: string, text: string, label: string) => (
+    <button type="button" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => copy(key, text, label)}
+      className={`flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-extrabold transition active:scale-95 ${copied === key ? 'bg-green-600 text-white' : 'bg-white/15 text-white hover:bg-white/25'}`}>
+      {copied === key ? <><Check className="h-3.5 w-3.5" />Copied</> : <><Copy className="h-3.5 w-3.5" />Copy</>}
+    </button>)
+  const spaced = (n: string) => n.replace(/(\d{4})(?=\d)/g, '$1 ')
+  return (
+    <Sheet open={open} onClose={onClose} title="Payout account" top>
+      {isLoading ? <Skel h="h-48" /> : error ? (
+        <p role="alert" className="py-6 text-center text-sm font-semibold text-red-600">{getErrorMessage(error)}</p>
+      ) : data && (
+        <div className="space-y-4">
+          <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-green-800 via-green-700 to-green-900 p-5 text-white shadow-lg">
+            <div className="flex items-center gap-3">
+              <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white/15"><Landmark className="h-5 w-5" /></span>
+              <div className="min-w-0"><p className="text-[11px] font-bold uppercase tracking-wider text-green-200">Bank</p><p className="truncate text-lg font-extrabold">{data.bank_name}</p></div>
+            </div>
+            <div className="mt-5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-green-200">Account number</p>
+              <div className="mt-1 flex items-center justify-between gap-3">
+                <p className="select-all font-mono text-[26px] font-extrabold leading-none tracking-wider">{spaced(data.account_number)}</p>
+                {copyBtn('number', data.account_number, 'Account number')}
+              </div>
+            </div>
+            <div className="mt-5 border-t border-white/15 pt-4">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-green-200">Account name</p>
+              <div className="mt-1 flex items-center justify-between gap-3">
+                <p className="text-base font-extrabold leading-snug">{data.account_name}</p>
+                {copyBtn('name', data.account_name, 'Account name')}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center justify-between rounded-2xl bg-green-50 px-4 py-3 dark:bg-night-600">
+            <span className="text-xs font-bold text-green-700 dark:text-night-200">Amount to send · {data.ref_no}</span>
+            <b className="text-base text-green-900 dark:text-white">{formatNaira(data.amount_kobo)}</b>
+          </div>
+          <p className={`flex items-start gap-2 text-xs font-semibold ${data.name_match ? 'text-green-700 dark:text-green-300' : 'text-red-700'}`}>
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />{data.name_match ? 'The bank confirmed this account name when it was added.' : 'The bank\'s name did not match when this account was added. Check carefully before you pay.'}
+          </p>
+          <p className="text-[11px] text-green-600 dark:text-night-300">Only you can see this because you claimed the payment. Each time it is opened, it is recorded.</p>
+        </div>
+      )}
     </Sheet>
   )
 }

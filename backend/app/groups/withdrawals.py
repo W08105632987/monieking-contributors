@@ -367,6 +367,25 @@ async def expected_bank_available(db: AsyncSession, is_test: bool, exclude_id=No
     return bal - int((await db.execute(q)).scalar_one())
 
 
+async def payout_account(db: AsyncSession, director, wid) -> dict:
+    """The full bank account a claimed payment has to be sent to, for the director who claimed it and must make the transfer.
+
+    Everywhere else in the app the account number is masked. The director who is paying needs the real number, so this
+    shows it to that one person only, while the payment is theirs (status 'processing'), and keeps a record of every look."""
+    _require_director(director)
+    w = await get(db, wid)
+    if w.destination != "bank" or w.beneficiary_id is None:
+        raise GroupError("This payment does not go to a bank account", 409, "no_bank_account")
+    if w.status != "processing" or w.claimed_by != director.id:
+        raise GroupError("Only the director who claimed this payment can see the account to pay", 403, "not_your_payment")
+    b = await db.get(MgBeneficiary, w.beneficiary_id)
+    if b is None:
+        raise GroupError("The payout account could not be found", 404, "not_found")
+    await ledger.audit(db, w.group_id, "payout_account_viewed", director.id, {"ref_no": w.ref_no})
+    return {"ref_no": w.ref_no, "amount_kobo": w.net_kobo, "bank_name": b.bank_name, "account_number": b.account_number,
+            "account_name": b.account_name, "name_match": b.name_match}
+
+
 async def claim(db: AsyncSession, rules: Rules, director, wid) -> dict:
     """Claiming only gives one director responsibility for the request. It is not an approval and it does not move money."""
     _require_director(director)

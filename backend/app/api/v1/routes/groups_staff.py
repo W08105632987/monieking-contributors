@@ -297,6 +297,12 @@ async def staff_withdrawal(wid: uuid.UUID, user: DirectorOrAdmin, db: AsyncSessi
     return await W.detail(db, await W.get(db, wid), staff_view=True)
 
 
+@router.get("/withdrawals/{wid}/payout-account")
+async def payout_account(wid: uuid.UUID, user: DirectorOnly, db: AsyncSession = Depends(get_db)):
+    """The full account to pay. Only the director who claimed the payment can open it; each look is recorded."""
+    return await W.payout_account(db, user, wid)
+
+
 @router.post("/withdrawals/{wid}/director-decision")
 async def director_decision(wid: uuid.UUID, body: DirDecisionBody, user: DirectorOnly, db: AsyncSession = Depends(get_db), rules: Rules = R):
     return await W.director_decide(db, rules, user, wid, body.approve, body.reason, body.auth)
