@@ -19,3 +19,9 @@ export const mainHomePath = (role?: string | null) =>
 export const profilePath = (role?: string | null) => `${root(role)}/profile`
 
 export const notificationsPath = (role?: string | null) => `${root(role)}/notifications`
+
+/**
+ * Hide the cooperative bottom bar until the person is an active member.
+ * While the status is still loading (undefined) the bar stays hidden, so a person who has not joined never sees it flash up.
+ */
+export const coopNavHidden = (inCoop: boolean, isMember: boolean | undefined): boolean => inCoop && isMember !== true

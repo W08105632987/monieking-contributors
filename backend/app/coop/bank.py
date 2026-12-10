@@ -72,14 +72,59 @@ async def save(db: AsyncSession, m: CoopMember, user: User, bank_code: str, acco
     return row
 
 
-async def from_profile(db: AsyncSession, m: CoopMember, user: User) -> CoopMemberBank:
-    """Use the verified bank account already on the member's MonieKing profile."""
-    if not (user.bank_code and user.account_number and user.account_name):
-        raise CoopError("Your MonieKing profile has no bank account yet. Add one here instead.")
-    ok = names_match(user.account_name, user.full_name)
+def _bank_key(name: str | None) -> str:
+    """A bank's name boiled down so "GTBank", "Guaranty Trust Bank Plc" and "GTB" style spellings can be compared."""
+    words = re.sub(r"[^A-Z0-9 ]", " ", (name or "").upper()).split()
+    return " ".join(w for w in words if w not in {"PLC", "LTD", "LIMITED", "BANK", "OF", "NIGERIA", "NG", "MFB", "MICROFINANCE"})
+
+
+async def _code_for_bank_name(bank_name: str | None, banks: list[dict] | None = None) -> tuple[str | None, str | None]:
+    """The bank code for a bank NAME, from the same bank list the app shows. Returns (code, official name) or (None, None)."""
+    want = _bank_key(bank_name)
+    if not want:
+        return None, None
+    if banks is None:
+        try:
+            from app.integrations.monnify import get_payment_provider
+            banks = await get_payment_provider().get_banks()
+        except Exception:
+            return None, None
+    exact = [b for b in banks if _bank_key(b.get("name")) == want]
+    near = [b for b in banks if want in _bank_key(b.get("name")) or _bank_key(b.get("name")) in want] if not exact else []
+    pick = exact or (near if len(near) == 1 else [])
+    return (str(pick[0].get("code")), pick[0].get("name")) if pick else (None, None)
+
+
+async def from_profile(db: AsyncSession, m: CoopMember, user: User, resolver=None, banks: list[dict] | None = None) -> CoopMemberBank:
+    """Use the bank account already on the member's MonieKing profile.
+
+    The screen offers this button whenever the profile has an account number, so this must work for every such profile. Older profiles
+    can be missing the bank CODE or the account NAME (only the bank name and number were kept). Those are filled in here, the code from the
+    bank list and the name from the bank's own lookup, instead of telling the member they have no bank account."""
+    acct = re.sub(r"\D", "", user.account_number or "")
+    if len(acct) != 10:
+        raise CoopError("The account number on your MonieKing profile is not a valid 10-digit number. Add the account here instead.")
+    code, bank_name = (user.bank_code or "").strip(), user.bank_name
+    if not code:
+        code, official = await _code_for_bank_name(user.bank_name, banks)
+        bank_name = bank_name or official
+        if not code:
+            raise CoopError("We could not tell which bank your profile account is with. Choose the bank here and enter the account number.")
+    name = (user.account_name or "").strip()
+    if not name:
+        if resolver is None:
+            from app.integrations.monnify import get_payment_provider
+            resolver = get_payment_provider().resolve_account_name
+        try:
+            name = await resolver(acct, code)
+        except ValueError as e:
+            raise CoopError(str(e))
+        except Exception:
+            raise CoopError("Could not verify the account on your profile right now. Please try again.", 502, "bank_lookup_failed")
+    ok = names_match(name, user.full_name)
     row = await db.get(CoopMemberBank, m.id)
-    vals = dict(bank_code=user.bank_code, bank_name=user.bank_name, account_number=user.account_number,
-                account_name=user.account_name, name_match=ok, name_note=None if ok else "The account name does not match your MonieKing name")
+    vals = dict(bank_code=code, bank_name=bank_name or code, account_number=acct,
+                account_name=name, name_match=ok, name_note=None if ok else "The account name does not match your MonieKing name")
     if row:
         for k, v in vals.items():
             setattr(row, k, v)
@@ -87,7 +132,7 @@ async def from_profile(db: AsyncSession, m: CoopMember, user: User) -> CoopMembe
         row = CoopMemberBank(member_id=m.id, **vals)
         db.add(row)
     await db.flush()
-    await audit.record(db, "member", m.id, "bank_from_profile", user.id, {"account": user.account_number[-4:]})
+    await audit.record(db, "member", m.id, "bank_from_profile", user.id, {"account": acct[-4:]})
     from app.coop import service
     for l in (await db.execute(select(CoopLoan).where(CoopLoan.member_id == m.id, CoopLoan.status == "awaiting_payout"))).scalars().all():
         await service.refresh_payout_hold(db, l, m, row)

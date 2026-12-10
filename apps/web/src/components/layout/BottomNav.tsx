@@ -8,6 +8,8 @@ import { useAuthStore } from '@/store/auth.store'
 import { useAppNavigate } from '@/hooks/useAppNavigate'
 import { prefetchRoute } from '@/lib/preloadRoutes'
 import { haptic } from '@/lib/haptics'
+import { useCoopStatus } from '@/features/coop/api'
+import { coopNavHidden } from '@/features/coop/nav'
 
 interface NavItem {
   label: string
@@ -81,6 +83,14 @@ export const BottomNav = forwardRef<HTMLElement>(function BottomNav(_props, ref)
     ? rawNav.filter((item) => item.href !== '/worker/earnings')
     : rawNav
 
+  // The cooperative bar (Loans, Guarantors ...) is for members only. It stays hidden while someone is still joining, so they cannot wander
+  // into the member screens half way through onboarding, and appears the moment they are an active member.
+  const coopStatus = useCoopStatus({ enabled: inCoop })
+  const hideForOnboarding = coopNavHidden(inCoop, coopStatus.data?.is_member)
+  useEffect(() => {
+    if (hideForOnboarding) document.documentElement.style.setProperty('--bottom-nav-height', '0px')
+  }, [hideForOnboarding])
+
   // Longest matching href wins, so "/coop/loans" lights up Loans rather than the shorter "/coop" (Home).
   const activeIdx = (() => {
     let best = -1
@@ -115,7 +125,8 @@ export const BottomNav = forwardRef<HTMLElement>(function BottomNav(_props, ref)
     <nav
       ref={ref}
       id="app-bottom-nav"
-      className="fixed bottom-0 left-0 right-0 z-50 bg-nav-gradient dark:bg-gradient-to-b dark:from-night-900 dark:to-night-950"
+      hidden={hideForOnboarding}
+      className={cn('fixed bottom-0 left-0 right-0 z-50 bg-nav-gradient dark:bg-gradient-to-b dark:from-night-900 dark:to-night-950', hideForOnboarding && 'hidden')}
       style={{
         paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
         boxShadow: '0 -4px 24px rgba(5,46,22,0.25)',

@@ -136,12 +136,13 @@ export interface Dividend {
 /* ───────── queries ───────── */
 const KEY = ['coop']
 
-export function useCoopStatus() {
+export function useCoopStatus(opts?: { enabled?: boolean }) {
   return useQuery<CoopStatus>({
     queryKey: [...KEY, 'status'],
     queryFn: async () => (await api.get('/coop/status')).data,
     staleTime: 15_000,
     retry: 1,
+    enabled: opts?.enabled ?? true,
   })
 }
 export const useMe = () => useQuery<MemberSummary>({ queryKey: [...KEY, 'me'], queryFn: async () => (await api.get('/coop/me')).data })

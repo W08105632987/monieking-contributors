@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mainHomePath, notificationsPath, profilePath } from './nav'
+import { coopNavHidden, mainHomePath, notificationsPath, profilePath } from './nav'
 
 describe('cooperative header navigation', () => {
   it('sends each role to its own main-app home, never to the cooperative', () => {
@@ -16,5 +16,17 @@ describe('cooperative header navigation', () => {
     expect(profilePath('director')).toBe('/director/profile')
     expect(notificationsPath('officer')).toBe('/officer/notifications')
     expect(profilePath('customer')).toBe('/customer/profile')
+  })
+})
+
+describe('cooperative bottom bar during onboarding', () => {
+  it('is hidden until the person is an active member', () => {
+    expect(coopNavHidden(true, false)).toBe(true)        // joining, not a member yet
+    expect(coopNavHidden(true, undefined)).toBe(true)    // status still loading
+    expect(coopNavHidden(true, true)).toBe(false)        // member: bar shows
+  })
+  it('never touches the rest of the app', () => {
+    expect(coopNavHidden(false, false)).toBe(false)
+    expect(coopNavHidden(false, undefined)).toBe(false)
   })
 })
