@@ -1,14 +1,17 @@
 import { sheetMotion, overlayMotion } from '@/lib/motion'
 import { useState } from 'react'
-import { motion } from 'framer-motion'
+import { AnimatePresence, motion } from 'framer-motion'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, X } from 'lucide-react'
 import { api } from '@/lib/api'
+import { formatNaira } from '@/lib/utils'
 
 interface FoodCardRulesModalProps {
   isOpen: boolean
   onClose: () => void
   onAccept: () => void
+  /** The live Food Card daily rate in kobo (from /settings/food-card-window). */
+  rateKobo?: number | null
 }
 
 interface PackageItem {
@@ -26,7 +29,7 @@ const FALLBACK_ITEMS: PackageItem[] = [
   { id: 'oil', name: '25L Pure Vegetable Cooking Oil', description: 'Heart-friendly refined cooking oil', icon: '🛢️' },
 ]
 
-export function FoodCardRulesModal({ isOpen, onClose, onAccept }: FoodCardRulesModalProps) {
+export function FoodCardRulesModal({ isOpen, onClose, onAccept, rateKobo }: FoodCardRulesModalProps) {
   const [hasAgreed, setHasAgreed] = useState(false)
 
   const { data: items } = useQuery({
@@ -35,20 +38,22 @@ export function FoodCardRulesModal({ isOpen, onClose, onAccept }: FoodCardRulesM
       const { data } = await api.get<PackageItem[]>('/food-collections/package-items')
       return data
     },
-    enabled: isOpen,
+    // Loaded as soon as the screen is on, so the list is already there when the terms open (no layout jump).
     staleTime: 1000 * 60 * 10,
   })
   const condimentItems = items && items.length > 0 ? items : FALLBACK_ITEMS
 
-  if (!isOpen) return null
+  const rateText = rateKobo != null ? formatNaira(rateKobo) : 'the current daily rate'
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
+    <AnimatePresence>
+    {isOpen && (
+    <div key="food-rules" className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
       <motion.div {...overlayMotion} className="absolute inset-0 bg-green-950/70" />
 
       <motion.div
         {...sheetMotion}
-        className="relative bg-white dark:bg-night-700 rounded-t-3xl sm:rounded-3xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
+        className="relative bg-white dark:bg-night-700 rounded-t-3xl sm:rounded-3xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden will-change-transform"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
@@ -106,10 +111,10 @@ export function FoodCardRulesModal({ isOpen, onClose, onAccept }: FoodCardRulesM
           <div className="bg-green-50/70 dark:bg-night-800/60 rounded-2xl p-4 border border-green-100 dark:border-night-600">
             <div className="flex items-center gap-2 mb-2">
               <span className="w-6 h-6 rounded-full bg-green-600 text-white font-bold text-xs flex items-center justify-center">2</span>
-              <h3 className="text-green-950 dark:text-white font-bold text-sm">Fixed Daily Rate (₦1,000 / day)</h3>
+              <h3 className="text-green-950 dark:text-white font-bold text-sm">Fixed Daily Rate ({rateText} / day)</h3>
             </div>
             <p className="text-green-700 dark:text-night-200 text-xs leading-relaxed">
-              The food card contribution rate is non-adjustable and remains strictly fixed at <strong className="text-green-900 dark:text-white">₦1,000 per day</strong> for the entire duration of the cycle.
+              The food card contribution rate is non-adjustable and remains strictly fixed at <strong className="text-green-900 dark:text-white">{rateText} per day</strong> for the entire duration of the cycle.
             </p>
           </div>
 
@@ -178,5 +183,7 @@ export function FoodCardRulesModal({ isOpen, onClose, onAccept }: FoodCardRulesM
         </div>
       </motion.div>
     </div>
+    )}
+    </AnimatePresence>
   )
 }

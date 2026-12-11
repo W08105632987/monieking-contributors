@@ -43,6 +43,10 @@ async def get_food_card_window(db: AsyncSession = Depends(get_db)):
     """Fetch food card enrollment window for customer and portal awareness."""
     open_from = await get_config_value(db, "food_card_open_from", default="2026-01-01")
     open_until = await get_config_value(db, "food_card_open_until", default="2026-11-30")
+    try:
+        rate_kobo = int(await get_config_value(db, "food_card_rate_kobo", default="100000"))
+    except (TypeError, ValueError):
+        rate_kobo = 100000
     today = datetime.now(timezone.utc).date()
 
     is_open = True
@@ -64,6 +68,8 @@ async def get_food_card_window(db: AsyncSession = Depends(get_db)):
         "open_until": open_until,
         "is_open": is_open,
         "today": str(today),
+        # The live daily rate, so no screen has to hard-code a number that a director can change.
+        "rate_kobo": rate_kobo,
     }
 
 

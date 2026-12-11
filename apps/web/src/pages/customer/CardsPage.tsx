@@ -191,6 +191,7 @@ function CreateCardModal({ onClose }: { onClose: () => void }) {
         open_until: string | null
         is_open: boolean
         today: string
+        rate_kobo?: number
       }>('/settings/food-card-window')
       return data
     },
@@ -198,9 +199,11 @@ function CreateCardModal({ onClose }: { onClose: () => void }) {
 
   const isFoodOpen = foodWindow ? foodWindow.is_open : true
 
-  const FOOD_RATE_KOBO = 100000
-  const rateKobo = cardType === 'food' ? FOOD_RATE_KOBO : Math.round(parseFloat(rateNaira || '0') * 100)
-  const isValid  = cardType === 'food' ? isFoodOpen : (rateKobo >= 5000 && rateKobo % 5000 === 0)
+  // The live Food Card rate from the server (a director can change it). The server also sets the rate itself when the card is created.
+  const foodRateKobo = foodWindow?.rate_kobo ?? null
+  const foodRateText = foodRateKobo != null ? `${formatNaira(foodRateKobo)}/day` : 'daily rate'
+  const rateKobo = cardType === 'food' ? (foodRateKobo ?? 0) : Math.round(parseFloat(rateNaira || '0') * 100)
+  const isValid  = cardType === 'food' ? (isFoodOpen && foodRateKobo != null) : (rateKobo >= 5000 && rateKobo % 5000 === 0)
 
   const handleCreate = async () => {
     if (!isValid) return
@@ -250,7 +253,7 @@ function CreateCardModal({ onClose }: { onClose: () => void }) {
               {
                 type: 'food' as const,
                 label: 'Food Card',
-                desc: isFoodOpen ? 'Fixed ₦1,000/day · Locked' : 'Enrollment Closed',
+                desc: isFoodOpen ? `Fixed ${foodRateText} · Locked` : 'Enrollment Closed',
                 icon: '🍱',
                 badge: !isFoodOpen ? 'Closed' : null,
               },
@@ -343,7 +346,7 @@ function CreateCardModal({ onClose }: { onClose: () => void }) {
                     )}
                   </div>
                   <p className="text-green-600 dark:text-night-200 text-xs leading-relaxed">
-                    Fixed at ₦1,000/day. Complete all 372 days by Nov 30 to qualify for Dec 10 food distribution.
+                    Fixed at {foodRateText}. Complete all 372 days by Nov 30 to qualify for Dec 10 food distribution.
                   </p>
                 </>
               )}
@@ -366,6 +369,7 @@ function CreateCardModal({ onClose }: { onClose: () => void }) {
 
       <FoodCardRulesModal
         isOpen={showRulesModal}
+        rateKobo={foodRateKobo}
         onClose={() => setShowRulesModal(false)}
         onAccept={handleRulesAccepted}
       />

@@ -44,7 +44,7 @@ function Ring({ urgent, total, still }: { urgent: number; total: number; still: 
   )
 }
 
-const list: Variants = { show: { transition: { staggerChildren: 0.055, delayChildren: 0.2 } } }
+const list: Variants = { show: { transition: { staggerChildren: 0.035, delayChildren: 0.08 } } }
 const row: Variants = { hidden: { opacity: 0, y: 14 }, show: { opacity: 1, y: 0, transition: { duration: 0.32, ease: EASE_OUT } }, gone: { opacity: 0, x: 60, transition: { duration: 0.26, ease: EASE_IN } } }
 
 export function DirectorTodo() {
@@ -129,12 +129,14 @@ export function DirectorTodo() {
         {open && (
           <motion.section key="panel" role="dialog" aria-modal="true" aria-label="Your to-do list"
             className="fixed bottom-0 left-0 right-0 z-[71] mx-auto flex max-h-[88dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[28px] bg-white shadow-2xl dark:bg-night-800 md:bottom-6 md:right-6 md:left-auto md:mx-0 md:rounded-[28px]"
-            style={{ transformOrigin: '92% 96%' }}
-            initial={calm ? { opacity: 0 } : { scale: 0.06, opacity: 0 }}
-            animate={calm ? { opacity: 1 } : { scale: 1, opacity: 1, transition: { duration: 0.46, ease: EASE_OUT } }}
-            exit={calm ? { opacity: 0 } : { scale: 0.06, opacity: 0, transition: { duration: 0.32, ease: EASE_IN } }}>
+            style={{ willChange: 'transform, opacity' }}
+            // A short slide-and-fade. The old grow-from-a-dot effect scaled a large, rounded, shadowed panel from 6% every
+            // frame, which is what made it stutter on phones.
+            initial={calm ? { opacity: 0 } : { y: 36, opacity: 0 }}
+            animate={calm ? { opacity: 1 } : { y: 0, opacity: 1, transition: { duration: 0.3, ease: EASE_OUT } }}
+            exit={calm ? { opacity: 0 } : { y: 24, opacity: 0, transition: { duration: 0.2, ease: EASE_IN } }}>
             <div className="relative overflow-hidden bg-gradient-to-br from-green-950 via-green-900 to-green-700 px-5 pb-5 pt-5 text-white">
-              <motion.div aria-hidden className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-amber-400/20 blur-2xl" animate={calm ? undefined : { scale: [1, 1.15, 1] }} transition={{ duration: 5, repeat: Infinity }} />
+              <div aria-hidden className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full" style={{ background: 'radial-gradient(circle, rgba(251,191,36,.22), rgba(251,191,36,0) 70%)' }} />
               <button onClick={collapse} aria-label="Collapse to-do list" className="absolute right-3 top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white/10 active:scale-90"><X className="h-4 w-4" /></button>
               <p className="text-[11px] font-bold uppercase tracking-widest text-amber-300">{greeting()}, {firstName(user?.full_name)}</p>
               <div className="mt-2 flex items-center gap-4">
