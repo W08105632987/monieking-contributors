@@ -22,8 +22,8 @@ def test_save_load_and_move_scheduled_changes():
         d = w.users["dir1"]
         await set_config_value(w.db, key="food_card_rate_kobo", value="100000", updated_by=d.id)
 
-        cy = await CY.load(w.db)                                               # nothing saved: the old behaviour
-        assert (cy.end, cy.start, cy.start_is_auto) == ((12, 31), (1, 1), True)
+        cy = await CY.load(w.db)                                               # nothing saved: the company default
+        assert (cy.end, cy.start, cy.start_is_auto) == ((12, 10), (12, 11), True)
 
         waiting = PendingRateChange(setting_key="food_card_rate_kobo", current_value_kobo=100000, new_value_kobo=50000,
                                     effective_date=date(2027, 1, 1), created_by=d.id)

@@ -32,7 +32,7 @@ class PendingRateChange(Base):
     """
     The deferred-pricing mechanic: a rate change requested at any point
     during the year takes effect when the next company year starts (the
-    director-set year-start in services/company_year.py, 1 January by default).
+    director-set year-start in services/company_year.py, 11 December by default).
     Only one 'scheduled' row per setting_key at a time (enforced by a
     partial unique index in the migration).
     """

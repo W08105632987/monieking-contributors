@@ -50,9 +50,9 @@ export function CompanySettings() {
     queryKey: ['company-year'],
     queryFn: async () => (await api.get<CompanyYearInfo>('/settings/company-year')).data,
   })
-  const [end, setEnd] = useState<MD>([12, 31])
+  const [end, setEnd] = useState<MD>([12, 10])
   const [auto, setAuto] = useState(true)
-  const [start, setStart] = useState<MD>([1, 1])
+  const [start, setStart] = useState<MD>([12, 11])
   const [loaded, setLoaded] = useState<string | null>(null)
 
   // Fill the form from the server, again whenever the saved values change (for example after saving).

@@ -5,7 +5,7 @@ year-start date, not on a fixed 1 January. The year-start defaults to the day af
 it to something else. The cooperative keeps its OWN year-end (coop settings); nothing here touches it.
 
 Both dates are recurring month-and-day values stored as "MM-DD" text in system_config. Until a director sets them the
-year is 31 December to 1 January, which is what the app always did, so nothing changes until someone changes it.
+year ends on 10 December and the next one starts on 11 December (the company default).
 """
 import calendar
 import re
@@ -22,7 +22,7 @@ from app.utils.audit import log_action
 
 KEY_END = "company_year_end"        # "MM-DD": the last day of the company year
 KEY_START = "company_year_start"    # "MM-DD", or "" meaning "the day after the year-end"
-DEFAULT_END = "12-31"
+DEFAULT_END = "12-10"
 
 _MD = re.compile(r"^(\d{2})-(\d{2})$")
 _REF_YEAR = 2023                    # not a leap year, so every month-day that is valid here exists every year
@@ -37,7 +37,7 @@ class CompanyYearError(ValueError):
 def parse_md(text: str | None) -> MonthDay:
     m = _MD.match((text or "").strip())
     if not m:
-        raise CompanyYearError("Use a month and day, for example 12-31.")
+        raise CompanyYearError("Use a month and day, for example 12-10.")
     month, day = int(m.group(1)), int(m.group(2))
     try:
         date(_REF_YEAR, month, day)

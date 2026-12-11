@@ -21,12 +21,14 @@ def test_year_start_follows_the_day_after_the_year_end():
     assert CY.day_after((6, 30)) == (7, 1)
 
 
-def test_default_year_is_the_old_1_january_behaviour():
+def test_default_year_ends_10_dec_and_starts_11_dec():
+    assert CY.parse_md(CY.DEFAULT_END) == (12, 10)
     start = CY.day_after(CY.parse_md(CY.DEFAULT_END))
-    assert start == (1, 1)
-    assert CY.next_year_start(date(2026, 12, 10), start) == date(2027, 1, 1)     # the food rate change made on 10 Dec 2026
-    assert CY.next_year_start(date(2026, 3, 5), start) == date(2027, 1, 1)
-    assert CY.next_year_start(date(2027, 1, 1), start) == date(2028, 1, 1)       # on the first day, a full year
+    assert start == (12, 11)
+    assert CY.next_year_start(date(2026, 12, 9), start) == date(2026, 12, 11)    # two days of notice: this December
+    assert CY.next_year_start(date(2026, 12, 11), start) == date(2027, 12, 11)   # a change made on the first day waits a year
+    assert CY.next_year_start(date(2026, 3, 5), start) == date(2026, 12, 11)
+    assert CY.next_year_start(date(2026, 12, 12), start) == date(2027, 12, 11)
 
 
 def test_a_director_set_year_start_is_used():
@@ -42,7 +44,7 @@ def test_a_director_set_year_start_is_used():
 
 
 def test_customers_always_get_at_least_two_clear_days():
-    start = (1, 1)
+    start = (1, 1)                                                                # a January start, to cross the New Year
     for d in (date(2026, 12, 29), date(2026, 12, 30), date(2026, 12, 31), date(2027, 1, 1)):
         assert (CY.next_year_start(d, start) - d).days >= CY.MIN_NOTICE_DAYS
     assert CY.next_year_start(date(2026, 12, 30), start) == date(2027, 1, 1)      # exactly two days: allowed
