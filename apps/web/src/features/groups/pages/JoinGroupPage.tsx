@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { motion } from 'framer-motion'
+import { pageFade } from '@/lib/motion'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ShieldCheck } from 'lucide-react'
 import { formatNaira } from '@/lib/utils'
@@ -22,7 +24,7 @@ export default function JoinGroupPage() {
     <GroupsPage title="Join a group" subtitle="Read the terms first" back="/groups">
       {joined && <GroupCelebration eyebrow="You're in" title="Welcome to the group!" name={data?.group.name} body="Your place is saved. Here is where you can see what is due and who has paid." cta="Open my group" onDone={() => nav(`/groups/${joined}`, { replace: true })} />}
       {!token ? <Card>This invitation link is incomplete. Ask the group's admin to send it again.</Card> : error ? <Card><p className="font-bold text-red-700">This invitation is invalid or has expired.</p><p className="mt-1 text-xs text-green-700">Ask the group's admin for a new one.</p></Card> : !data ? <Skel h="h-48" /> : (
-        <div className="space-y-3 pb-6">
+        <motion.div className="space-y-3 pb-6" {...pageFade}>
           <Card>
             <p className="text-lg font-extrabold text-green-900 dark:text-white">{data.group.name}</p>
             {data.group.purpose && <p className="text-sm text-green-700 dark:text-night-200">{data.group.purpose}</p>}
@@ -54,7 +56,7 @@ export default function JoinGroupPage() {
           </Card>
           <div className="flex items-start gap-2 rounded-xl bg-green-100 p-3 text-xs text-green-800 dark:bg-night-700 dark:text-night-100"><ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0" /><p>Joining a group does not make you a member of the MonieKing Cooperative. By joining you accept these terms.</p></div>
           <BigButton loading={join.isPending} onClick={() => join.mutate(undefined)}>I have read the terms. Join the group</BigButton>
-        </div>
+        </motion.div>
       )}
     </GroupsPage>
   )

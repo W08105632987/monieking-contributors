@@ -21,9 +21,9 @@ export function GroupCelebration({ eyebrow, title, name, body, cta, onDone }: Pr
   useEffect(() => {
     try { navigator.vibrate?.([35, 45, 35, 45, 90]) } catch { /* not every phone buzzes */ }
     if (reduce) return
-    fireConfetti({ count: 150, duration: 3200 })
-    const a = setTimeout(() => fireConfetti({ count: 110, duration: 3000 }), 420)
-    const b = setTimeout(() => fireConfetti({ count: 80, duration: 2600 }), 1050)
+    fireConfetti({ count: 90, duration: 2800 })
+    const a = setTimeout(() => fireConfetti({ count: 60, duration: 2400 }), 420)
+    const b = setTimeout(() => fireConfetti({ count: 40, duration: 2000 }), 1050)
     return () => { clearTimeout(a); clearTimeout(b) }
   }, [reduce])
   const words = useMemo(() => title.split(' '), [title])
@@ -35,8 +35,8 @@ export function GroupCelebration({ eyebrow, title, name, body, cta, onDone }: Pr
       initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }}>
       {/* slow drifting glows behind everything */}
       {!still && <>
-        <motion.span className="pointer-events-none absolute -left-24 top-10 h-72 w-72 rounded-full bg-emerald-500/20 blur-3xl" animate={{ x: [0, 40, 0], y: [0, 24, 0] }} transition={{ duration: 8, repeat: Infinity, ease: 'easeInOut' }} />
-        <motion.span className="pointer-events-none absolute -right-24 bottom-16 h-80 w-80 rounded-full bg-amber-400/15 blur-3xl" animate={{ x: [0, -36, 0], y: [0, -28, 0] }} transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }} />
+        <span className="pointer-events-none absolute -left-24 top-10 h-72 w-72 rounded-full" style={{ background: 'radial-gradient(circle, rgba(16,185,129,.22), rgba(16,185,129,0) 70%)' }} />
+        <span className="pointer-events-none absolute -right-24 bottom-16 h-80 w-80 rounded-full" style={{ background: 'radial-gradient(circle, rgba(251,191,36,.18), rgba(251,191,36,0) 70%)' }} />
       </>}
 
       <div className="relative flex h-56 w-56 items-center justify-center">
