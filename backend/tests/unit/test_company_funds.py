@@ -114,3 +114,44 @@ def test_a_service_with_two_options_gets_a_tier_each_with_its_customer_price():
     tiers, lo, hi = acct._tiers_from_template(schema, rules)
     assert [t["tier"] for t in tiers] == ["a", "b"] and (lo, hi) == (1000, 2500)
     assert [t["price_min_kobo"] for t in tiers] == [1000, 2500]
+
+
+# ── Monnify nightly settlement (Monnify pays everything once a night, around 11pm) ──────────────
+def _wat(y, m, d, hh, mm):
+    return datetime(y, m, d, hh, mm, tzinfo=timezone(timedelta(hours=1)))
+
+
+def test_nightly_payment_before_the_run_settles_that_night():
+    from datetime import time
+    assert M.nightly_settlement(_wat(2026, 12, 14, 9, 0)) == _wat(2026, 12, 14, 23, 0)
+    assert M.nightly_settlement(_wat(2026, 12, 14, 22, 59)) == _wat(2026, 12, 14, 23, 0)
+    assert M.nightly_settlement(_wat(2026, 12, 14, 23, 0)) == _wat(2026, 12, 15, 23, 0)     # at or after the run: next night
+    assert M.nightly_settlement(_wat(2026, 12, 14, 9, 0), time(22, 30)) == _wat(2026, 12, 14, 22, 30)
+
+
+def test_nightly_uses_lagos_time_not_utc():
+    utc_late = datetime(2026, 12, 14, 22, 30, tzinfo=timezone.utc)          # 23:30 in Lagos: after that night's run
+    assert M.nightly_settlement(utc_late) == _wat(2026, 12, 15, 23, 0)
+
+
+def test_nightly_weekends_can_be_turned_off():
+    sat = _wat(2026, 12, 12, 10, 0)
+    assert M.nightly_settlement(sat, weekends=True) == _wat(2026, 12, 12, 23, 0)            # Saturday night run happens
+    assert M.nightly_settlement(sat, weekends=False) == _wat(2026, 12, 14, 23, 0)           # waits for Monday night
+    assert M.nightly_settlement(_wat(2026, 12, 11, 23, 30), weekends=False) == _wat(2026, 12, 14, 23, 0)   # Friday after the run
+
+
+def test_classify_pending_until_the_run_then_settled_never_late():
+    rule = {"mode": "nightly", "run_at": __import__("datetime").time(23, 0), "weekends": True, "days": 1}
+    made = _wat(2026, 12, 13, 14, 12)
+    assert M.classify(made, rule, _wat(2026, 12, 13, 22, 0))[0] == "pending"
+    assert M.classify(made, rule, _wat(2026, 12, 13, 23, 1))[0] == "settled"
+    assert M.classify(_wat(2026, 12, 9, 10, 0), rule, _wat(2026, 12, 14, 6, 30))[0] == "settled"          # yesterday's payments are not "late"
+    old = dict(rule, mode="business_days")
+    assert M.classify(_wat(2026, 12, 9, 10, 0), old, _wat(2026, 12, 14, 6, 30))[0] == "late"              # the older rule still works
+
+
+def test_parse_hhmm():
+    from datetime import time
+    assert M.parse_hhmm("23:00") == time(23, 0) and M.parse_hhmm("22:30") == time(22, 30)
+    assert M.parse_hhmm("24:00") is None and M.parse_hhmm("9") is None and M.parse_hhmm(None) is None and M.parse_hhmm("12:5") is None

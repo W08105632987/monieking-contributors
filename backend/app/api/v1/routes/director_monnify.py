@@ -44,6 +44,9 @@ class MonnifySettings(BaseModel):
     critical_naira: float | None = Field(None, ge=0, le=1_000_000_000)
     settlement_days: int | None = Field(None, ge=0, le=10)
     late_alerts_enabled: bool | None = None
+    settlement_mode: str | None = Field(None, pattern="^(nightly|business_days)$")
+    settlement_time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    settles_weekends: bool | None = None
 
 
 @router.put("/settings")
@@ -58,6 +61,12 @@ async def save_settings(body: MonnifySettings, director: DirectorOnly, db: Async
         await cfg.set_config_value(db, key=mc.CRITICAL_KEY, value=str(crit), updated_by=director.id)
     if body.settlement_days is not None:
         await cfg.set_config_value(db, key=mc.SETTLEMENT_DAYS_KEY, value=str(body.settlement_days), updated_by=director.id)
+    if body.settlement_mode is not None:
+        await cfg.set_config_value(db, key=mc.MODE_KEY, value=body.settlement_mode, updated_by=director.id)
+    if body.settlement_time is not None:
+        await cfg.set_config_value(db, key=mc.TIME_KEY, value=body.settlement_time, updated_by=director.id)
+    if body.settles_weekends is not None:
+        await cfg.set_config_value(db, key=mc.WEEKENDS_KEY, value="true" if body.settles_weekends else "false", updated_by=director.id)
     if body.late_alerts_enabled is not None:
         await cfg.set_config_value(db, key=mc.LATE_ALERT_KEY, value="true" if body.late_alerts_enabled else "false", updated_by=director.id)
     await log_action(db, actor_id=director.id, action="monnify.settings", entity_type="system_config", entity_id="monnify",

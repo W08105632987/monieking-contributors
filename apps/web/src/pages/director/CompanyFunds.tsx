@@ -25,7 +25,7 @@ interface Overview {
   obligations: { wallets: number; pending_payouts: number; jobs: number; jobs_count: number; owed: number; total: number }
   expected_total_kobo: number | null; actual_total_kobo: number; difference_kobo: number; complete: boolean; unreadable_accounts: string[]
   accounts: Record<string, Account>
-  settlement: { pending_kobo: number; pending_count: number; due_today_kobo: number; due_today_count: number; late_kobo: number; late_count: number; settlement_days: number; includes_due_today: boolean; unknown_fee_count: number; note: string }
+  settlement: { pending_kobo: number; pending_count: number; due_today_kobo: number; due_today_count: number; late_kobo: number; late_count: number; settlement_days: number; settlement_mode?: 'nightly' | 'business_days'; settlement_time?: string; includes_due_today: boolean; unknown_fee_count: number; note: string }
   money_in: { monnify_funding_kobo: number; monnify_fees_kobo: number; monnify_count: number; manual_funding_kobo: number; manual_funding_count: number }
   closings: Closing[]; last_closed: string | null
   questions: { level: 'critical' | 'warning' | 'info'; text: string }[]
@@ -159,7 +159,7 @@ export default function CompanyFunds({ period }: { period: Period }) {
 
       <div className={card}>
         <p className={`${h} mb-1`}>Monnify settlement</p>
-        <Row label="Pending (still to arrive in the Monnify wallet)" value={money(data.settlement.pending_kobo)} note={`${data.settlement.pending_count} payments, ${data.settlement.settlement_days} business day(s) to settle`} />
+        <Row label="Pending (still to arrive in the Monnify wallet)" value={money(data.settlement.pending_kobo)} note={data.settlement.settlement_mode === 'nightly' ? `${data.settlement.pending_count} payments, paid by the nightly Monnify run at ${data.settlement.settlement_time}` : `${data.settlement.pending_count} payments, ${data.settlement.settlement_days} business day(s) to settle`} />
         <Row label="Due from Monnify today" value={money(data.settlement.due_today_kobo)} note={`${data.settlement.due_today_count} payments`} />
         <Row label="Late (past the settlement day)" value={money(data.settlement.late_kobo)} note={`${data.settlement.late_count} payments, not counted as pending`} />
         <label className="mt-2 flex items-center gap-2 text-xs text-green-900 dark:text-night-100"><input type="checkbox" checked={dueToday} onChange={(e) => setDueToday(e.target.checked)} />Treat today's settlements as pending (tick if they have not reached the Monnify wallet yet)</label>
