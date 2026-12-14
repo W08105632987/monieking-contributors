@@ -141,14 +141,66 @@ def test_nightly_weekends_can_be_turned_off():
     assert M.nightly_settlement(_wat(2026, 12, 11, 23, 30), weekends=False) == _wat(2026, 12, 14, 23, 0)   # Friday after the run
 
 
-def test_classify_pending_until_the_run_then_settled_never_late():
-    rule = {"mode": "nightly", "run_at": __import__("datetime").time(23, 0), "weekends": True, "days": 1}
+def _rule(**kw):
+    from datetime import time
+    return {"mode": "nightly", "run_at": time(22, 30), "weekends": True, "days": 1, "grace_min": 60, **kw}
+
+
+def test_classify_without_monnify_notices_never_calls_late():
+    rule = _rule()
     made = _wat(2026, 12, 13, 14, 12)
     assert M.classify(made, rule, _wat(2026, 12, 13, 22, 0))[0] == "pending"
-    assert M.classify(made, rule, _wat(2026, 12, 13, 23, 1))[0] == "settled"
-    assert M.classify(_wat(2026, 12, 9, 10, 0), rule, _wat(2026, 12, 14, 6, 30))[0] == "settled"          # yesterday's payments are not "late"
+    assert M.classify(made, rule, _wat(2026, 12, 13, 22, 31))[0] == "settled"
+    assert M.classify(_wat(2026, 12, 9, 10, 0), rule, _wat(2026, 12, 14, 6, 30))[0] == "settled"          # not listening yet: never "late"
     old = dict(rule, mode="business_days")
     assert M.classify(_wat(2026, 12, 9, 10, 0), old, _wat(2026, 12, 14, 6, 30))[0] == "late"              # the older rule still works
+
+
+def test_confirmed_by_monnify_is_settled_whenever():
+    rule = _rule()
+    made = _wat(2026, 12, 13, 14, 12)
+    assert M.classify(made, rule, _wat(2026, 12, 13, 20, 0), confirmed=True)[0] == "settled"
+
+
+def test_late_only_when_listening_and_monnify_has_not_confirmed():
+    rule = _rule()
+    listening = _wat(2026, 12, 13, 0, 0)
+    made = _wat(2026, 12, 13, 14, 12)                                  # run 22:30, grace 60: late after 23:30
+    assert M.classify(made, rule, _wat(2026, 12, 13, 23, 29), watching_from=listening)[0] == "settled"
+    assert M.classify(made, rule, _wat(2026, 12, 13, 23, 31), watching_from=listening)[0] == "late"
+    assert M.classify(made, rule, _wat(2026, 12, 13, 23, 31), watching_from=listening, confirmed=True)[0] == "settled"
+    before = _wat(2026, 12, 12, 10, 0)                                 # made before we were listening: never late
+    assert M.classify(before, rule, _wat(2026, 12, 14, 6, 0), watching_from=listening)[0] == "settled"
+
+
+def test_a_payment_just_before_the_run_gets_until_the_next_night():
+    rule = _rule()
+    listening = _wat(2026, 12, 13, 0, 0)
+    made = _wat(2026, 12, 13, 22, 10)                                  # 20 minutes before the run: may just miss it
+    assert M.classify(made, rule, _wat(2026, 12, 14, 0, 30), watching_from=listening)[0] == "settled"      # not called late overnight
+    assert M.classify(made, rule, _wat(2026, 12, 14, 23, 45), watching_from=listening)[0] == "late"        # but late after the next night
+
+
+def test_card_payments_settle_the_next_working_day():
+    rule = _rule()
+    fri = _wat(2026, 12, 11, 14, 0)
+    assert M.settles_at(fri, rule, "ACCOUNT_TRANSFER") == _wat(2026, 12, 11, 22, 30)
+    assert M.settles_at(fri, rule, "CARD") == _wat(2026, 12, 14, 22, 30)                                    # Friday card: Monday night
+    assert M.settles_at(_wat(2026, 12, 14, 9, 0), rule, "USSD") == _wat(2026, 12, 15, 22, 30)
+    assert M.settles_at(fri, rule, None) == _wat(2026, 12, 11, 22, 30)                                       # unknown: treated as a transfer
+
+
+def test_parse_a_settlement_event():
+    from app.services import monnify_settlements as MS
+    now = _wat(2026, 12, 14, 22, 31)
+    ev = {"eventType": "SETTLEMENT", "eventData": {"amount": "1,199.50", "settlementTime": "12/14/2026 10:29:00 PM", "settlementReference": "ABC123",
+          "transactionsCount": 2, "transactions": [{"transactionReference": "MNFY|1|A"}, {"paymentReference": "MNFY|2|B"}, {"foo": 1}]}}
+    p = MS.parse_settlement(ev, now)
+    assert p["reference"] == "ABC123" and p["amount_kobo"] == 119950 and p["tx_refs"] == ["MNFY|1|A", "MNFY|2|B"]
+    assert p["settled_at"] == _wat(2026, 12, 14, 22, 29)                                                     # close to arrival: trusted
+    ev["eventData"]["settlementTime"] = "2020-01-01 00:00:00"
+    assert MS.parse_settlement(ev, now)["settled_at"] == now                                                 # far off: the arrival time is used
+    assert MS.parse_settlement({"eventType": "SETTLEMENT", "eventData": {}}, now) is None
 
 
 def test_parse_hhmm():

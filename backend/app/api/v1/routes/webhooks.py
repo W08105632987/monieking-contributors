@@ -108,6 +108,14 @@ async def monnify_payment_webhook(
         # Wallet activity / low balance (the Bills Operations Center's ledger). Never moves money.
         await wallet_events.handle_webhook(db, payload)
         return {"message": f"Event acknowledged — {event_type} recorded"}
+    if event_type == "SETTLEMENT":
+        # Monnify has paid us. Record which payments it covered; this never credits a wallet or touches money.
+        try:
+            from app.services import monnify_settlements
+            await monnify_settlements.record(db, payload)
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not record a Monnify settlement notice")
+        return {"message": "Event acknowledged — settlement recorded"}
     if event_type and event_type != PAYMENT_EVENT_TYPE:
         return {"message": f"Event acknowledged — '{event_type}' is not a payment completion"}
 
@@ -242,6 +250,13 @@ async def monnify_payment_webhook(
         # Unexpected/transient: error out so Monnify retries the delivery.
         logger.exception("Failed to credit wallet for Monnify payment %s", event.transaction_reference)
         raise HTTPException(status_code=500, detail="Failed to credit wallet")
+
+    # How they paid, for the Monnify center's settlement timing. Guarded: it can never stop a credit.
+    try:
+        from app.services import monnify_settlements
+        await monnify_settlements.note_payment_method(db, event.transaction_reference, payload)
+    except Exception:  # noqa: BLE001
+        logger.exception("Could not note the payment method for %s (the payment itself is unaffected)", event.transaction_reference)
 
     # ── Step 6: Mark processed + notify ──────────────────────────
     webhook_record.processed    = True

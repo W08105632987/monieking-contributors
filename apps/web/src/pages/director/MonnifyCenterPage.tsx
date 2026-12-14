@@ -19,8 +19,8 @@ interface Section { label: string; count: number; amount_kobo: number; fees_kobo
 interface Center {
   wallet: { reachable: boolean; available_kobo: number | null; ledger_kobo: number | null; status: 'ok' | 'warning' | 'critical' | 'unreachable' }
   thresholds: { warning_naira: number; critical_naira: number }
-  settlement: { pending_kobo: number; pending_count: number; due_today_kobo: number; due_today_count: number; late_kobo: number; late_count: number; settlement_days: number; settlement_mode: 'nightly' | 'business_days'; settlement_time: string; settles_weekends: boolean; unknown_fee_count: number; note: string; pending_by_settlement_day: { day: string; amount_kobo: number }[]; late_items: { reference: string; amount_kobo: number; paid_on: string; expected_on: string }[] }
-  sections: Record<string, Section>; late_alerts_enabled: boolean; available_plus_pending_kobo: number
+  settlement: { pending_kobo: number; pending_count: number; due_today_kobo: number; due_today_count: number; late_kobo: number; late_count: number; settlement_days: number; settlement_mode: 'nightly' | 'business_days'; settlement_time: string; settles_weekends: boolean; confirmed_by_monnify?: boolean; tracking_since?: string | null; unknown_fee_count: number; note: string; pending_by_settlement_day: { day: string; amount_kobo: number }[]; late_items: { reference: string; amount_kobo: number; paid_on: string; expected_on: string }[] }
+  sections: Record<string, Section>; recent_settlements?: { reference: string; settled_at: string; amount_kobo: number; listed: number; matched: number; expected_kobo: number; difference_kobo: number }[]; late_alerts_enabled: boolean; available_plus_pending_kobo: number
 }
 interface Tx { section: string; reference: string; at: string; who: string | null; amount_kobo: number; fee_kobo: number | null; status: string; settles_on: string | null; detail: string }
 
@@ -57,12 +57,17 @@ export default function MonnifyCenterPage() {
               <p className={sub}>{data.wallet.status === 'ok' ? <><CheckCircle2 className="mr-1 inline h-3 w-3" />Above the warning level</> : data.wallet.status === 'unreachable' ? 'Could not reach Monnify' : <><AlertTriangle className="mr-1 inline h-3 w-3" />{data.wallet.status === 'critical' ? 'Critical: fund it now' : 'Running low: top it up soon'}</>}</p></div>
             <div className={card}><p className={sub}>Pending settlement</p><p className="text-xl font-extrabold tabular-nums text-green-950 dark:text-white">{money(data.settlement.pending_kobo)}</p><p className={sub}>{data.settlement.pending_count} payments on the way</p></div>
             <div className={card}><p className={sub}>Wallet + pending</p><p className="text-lg font-extrabold tabular-nums text-green-950 dark:text-white">{money(data.available_plus_pending_kobo)}</p></div>
-            <div className={card}><p className={sub}>Late settlements</p><p className={`text-lg font-extrabold tabular-nums ${data.settlement.late_count ? 'text-red-600' : 'text-green-950 dark:text-white'}`}>{money(data.settlement.late_kobo)}</p><p className={sub}>{data.settlement.settlement_mode === 'nightly' ? 'Not guessed: Monnify settles nightly' : `${data.settlement.late_count} past their settlement day`}</p></div>
+            <div className={card}><p className={sub}>Late settlements</p><p className={`text-lg font-extrabold tabular-nums ${data.settlement.late_count ? 'text-red-600' : 'text-green-950 dark:text-white'}`}>{money(data.settlement.late_kobo)}</p><p className={sub}>{data.settlement.settlement_mode === 'nightly' && !data.settlement.confirmed_by_monnify ? 'Not known until Monnify settlement notices start arriving' : `${data.settlement.late_count} not confirmed by Monnify after their settlement time`}</p></div>
           </div>
           <p className={sub}>Pending and late are estimated from our records, not read from Monnify. Ledger balance: {money(data.wallet.ledger_kobo)}. {data.settlement.note}</p>
 
           {data.settlement.pending_by_settlement_day.length > 0 && <div className={card}><p className={`${h} mb-1`}>Arriving</p>{data.settlement.pending_by_settlement_day.map((d) => <div key={d.day} className="flex justify-between py-0.5 text-xs text-green-900 dark:text-night-100"><span>{d.day}</span><span className="tabular-nums">{money(d.amount_kobo)}</span></div>)}</div>}
-          {data.settlement.late_items.length > 0 && <div className={`${card} border-red-300`}><p className={`${h} mb-1`}>Late: ask Monnify about these</p>{data.settlement.late_items.map((d) => <div key={d.reference} className="flex justify-between gap-2 py-0.5 text-xs text-green-900 dark:text-night-100"><span className="truncate">{d.reference} · paid {d.paid_on}, due {d.expected_on}</span><span className="tabular-nums">{money(d.amount_kobo)}</span></div>)}</div>}
+          {(data.recent_settlements?.length ?? 0) > 0 && <div className={card}><p className={`${h} mb-1`}>Settlements Monnify has paid</p>{data.recent_settlements!.map((r) => (
+            <div key={r.reference} className="py-1 text-xs text-green-900 dark:text-night-100">
+              <div className="flex justify-between gap-2"><span>{new Date(r.settled_at).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span><span className="font-bold tabular-nums">{money(r.amount_kobo)}</span></div>
+              <p className={`${sub} ${r.difference_kobo !== 0 || r.matched < r.listed ? 'text-amber-600' : ''}`}>{r.matched} of {r.listed} payments matched · our records expect {money(r.expected_kobo)}{r.difference_kobo !== 0 ? ` · difference ${money(r.difference_kobo)}` : ' · tallies'}</p>
+            </div>))}</div>}
+          {data.settlement.late_items.length > 0 && <div className={`${card} border-red-300`}><p className={`${h} mb-1`}>Not yet confirmed by Monnify: ask them about these</p>{data.settlement.late_items.map((d) => <div key={d.reference} className="flex justify-between gap-2 py-0.5 text-xs text-green-900 dark:text-night-100"><span className="truncate">{d.reference} · paid {d.paid_on}, due {d.expected_on}</span><span className="tabular-nums">{money(d.amount_kobo)}</span></div>)}</div>}
 
           <div className={card}>
             <p className={`${h} mb-2`}>By section ({period.start} to {period.end})</p>
@@ -110,7 +115,7 @@ export default function MonnifyCenterPage() {
                 <button className={`${btn} col-span-3`} disabled={save.isPending || parseAmount(f.warning) === null || parseAmount(f.critical) === null || parseAmount(f.days) === null}
                   onClick={() => save.mutate({ warning_naira: parseAmount(f.warning), critical_naira: parseAmount(f.critical), settlement_days: Math.floor(parseAmount(f.days) ?? 1) })}>Save</button>
               </div>) })()}
-            <label className="mt-3 flex items-center gap-2 text-xs text-green-900 dark:text-night-100"><input type="checkbox" checked={data.late_alerts_enabled} onChange={(e) => save.mutate({ late_alerts_enabled: e.target.checked })} />Alert me when a payment is still unsettled after its settlement day (only for the older business-days rule)</label>
+            <label className="mt-3 flex items-center gap-2 text-xs text-green-900 dark:text-night-100"><input type="checkbox" checked={data.late_alerts_enabled} onChange={(e) => save.mutate({ late_alerts_enabled: e.target.checked })} />Alert me when a payment is still unsettled after its settlement day </label>
           </div>
         </>)}
       </div>

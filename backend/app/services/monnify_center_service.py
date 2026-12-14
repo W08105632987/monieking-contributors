@@ -32,7 +32,10 @@ SETTLEMENT_DAYS_KEY = "monnify.settlement_days"
 MODE_KEY = "monnify.settlement_mode"            # "nightly" (default) or "business_days"
 TIME_KEY = "monnify.settlement_time"            # "HH:MM", Lagos time, used by "nightly"
 WEEKENDS_KEY = "monnify.settles_weekends"       # "true" (default) or "false", used by "nightly"
-DEFAULT_TIME = "23:00"
+DEFAULT_TIME = "22:30"
+GRACE_KEY = "monnify.late_grace_minutes"      # how long after the night run before an unconfirmed payment is called late
+DEFAULT_GRACE = 60
+NEXT_NIGHT_WINDOW_MIN = 90                    # a payment made this close before the run may just miss it: not called late until the next night passes
 WARNING_KEY = "monnify.low_warning_naira"
 CRITICAL_KEY = "monnify.low_critical_naira"
 LATE_ALERT_KEY = "monnify.late_settlement_alerts"
@@ -80,19 +83,50 @@ def nightly_settlement(created_at: datetime, run_at: time = time(23, 0), weekend
     return datetime.combine(d, run_at, tzinfo=WAT)
 
 
+TRANSFER_METHODS = (None, "", "ACCOUNT_TRANSFER", "BANK_TRANSFER", "ACCOUNT_TRANSFER_BANK")
+
+
+def settles_at(created_at: datetime, rule: dict, method: str | None = None) -> datetime:
+    """When Monnify is expected to pay this payment. Account transfers go in the night run of the same day; card, USSD and phone
+    payments go in the run of the next working day (Monnify's documented cycle)."""
+    run_at, weekends = rule["run_at"], rule["weekends"]
+    if (method or "").upper() in TRANSFER_METHODS:
+        return nightly_settlement(created_at, run_at, weekends)
+    d = created_at.astimezone(WAT).date() + timedelta(days=1)
+    while d.weekday() >= 5:
+        d += timedelta(days=1)
+    return datetime.combine(d, run_at, tzinfo=WAT)
+
+
+def late_after(created_at: datetime, rule: dict, method: str | None = None) -> datetime:
+    """The moment an unconfirmed payment starts to count as late: its run, a payment made just before the run having until the next one, plus the grace."""
+    return settles_at(created_at + timedelta(minutes=NEXT_NIGHT_WINDOW_MIN), rule, method) + timedelta(minutes=rule["grace_min"])
+
+
 async def settlement_rule(db: AsyncSession) -> dict:
     mode = (await cfg.get_config_value(db, MODE_KEY, "nightly")) or "nightly"
     run_at = parse_hhmm(await cfg.get_config_value(db, TIME_KEY, DEFAULT_TIME)) or time(23, 0)
     weekends = (await cfg.get_config_value(db, WEEKENDS_KEY, "true")) != "false"
-    return {"mode": "business_days" if mode == "business_days" else "nightly", "run_at": run_at, "weekends": weekends, "days": await settlement_days(db)}
+    grace = await cfg.get_config_int(db, GRACE_KEY, DEFAULT_GRACE)
+    return {"mode": "business_days" if mode == "business_days" else "nightly", "run_at": run_at, "weekends": weekends, "days": await settlement_days(db),
+            "grace_min": max(0, min(720, grace))}
 
 
-def classify(created_at: datetime, rule: dict, now: datetime) -> tuple[str, date]:
-    """('pending' | 'due_today' | 'settled' | 'late', the day it settles). 'late' only exists in business_days mode."""
+def classify(created_at: datetime, rule: dict, now: datetime, method: str | None = None, *, confirmed: bool = False, watching_from: datetime | None = None) -> tuple[str, date]:
+    """('pending' | 'due_today' | 'settled' | 'late', the day it settles).
+    nightly: 'settled' when Monnify has confirmed it, or its run has passed and we were not yet listening. 'late' only when we ARE
+    listening (watching_from set, payment made after that), the run and the grace have passed, and Monnify has not confirmed it.
+    business_days: the older rule by calendar days."""
     today = now.astimezone(WAT).date()
     if rule["mode"] == "nightly":
-        at = nightly_settlement(created_at, rule["run_at"], rule["weekends"])
-        return ("pending" if at > now else "settled"), at.date()
+        at = settles_at(created_at, rule, method)
+        if confirmed:
+            return "settled", at.date()
+        if at > now:
+            return "pending", at.date()
+        if watching_from is not None and created_at >= watching_from and now > late_after(created_at, rule, method):
+            return "late", at.date()
+        return "settled", at.date()
     due = expected_settlement(created_at, rule["days"])
     return ("pending" if due > today else "due_today" if due == today else "late"), due
 
@@ -132,7 +166,13 @@ async def settlement_position(db: AsyncSession, now: datetime | None = None, inc
     today = now.astimezone(WAT).date()
     rule = await settlement_rule(db)
     days = rule["days"]
-    rows = await _funding_rows(db, now - timedelta(days=days * 3 + 12))
+    since = now - timedelta(days=days * 3 + 12)
+    rows = await _funding_rows(db, since)
+    info = watching = None
+    if rule["mode"] == "nightly":
+        from app.services import monnify_settlements as MS
+        info = await MS.settled_info(db, since)           # None until migration 079 has been run
+        watching = await MS.tracking_since(db) if info is not None else None
     pending = due_today = late = 0
     n_pending = n_due = n_late = unknown_fee = 0
     late_items: list[dict] = []
@@ -141,7 +181,8 @@ async def settlement_position(db: AsyncSession, now: datetime | None = None, inc
         net = int(gross) - int(mfee or 0)
         if mfee is None:
             unknown_fee += 1
-        kind, due = classify(created, rule, now)
+        got = (info or {}).get(ref, (None, None))
+        kind, due = classify(created, rule, now, got[1], confirmed=got[0] is not None, watching_from=watching)
         if kind == "pending":
             pending += net; n_pending += 1
             by_day[due.isoformat()] = by_day.get(due.isoformat(), 0) + net
@@ -154,10 +195,11 @@ async def settlement_position(db: AsyncSession, now: datetime | None = None, inc
     if include_due_today:
         pending += due_today
     run = rule["run_at"].strftime("%H:%M")
-    note = (f"Estimated from funding records: Monnify pays each night at {run}{' (every day)' if rule['weekends'] else ' (weekdays only)'}. We cannot see Monnify's own records, "
-            "so this is not checked against them; the Monnify wallet balance above is the real figure."
+    note = ((f"Monnify pays each night at about {run}{' (every day)' if rule['weekends'] else ' (weekdays only)'}. " +
+             ("Payments are checked against the settlement notices Monnify sends us; the late list shows payments Monnify has not confirmed." if watching
+              else "We are not receiving Monnify's settlement notices yet, so late payments cannot be told apart: this is an estimate, and the Monnify wallet balance above is the real figure."))
             if rule["mode"] == "nightly" else "Estimated from funding records and the settlement days set below. Verify against Monnify until you trust it.")
-    return {"settlement_days": days, "settlement_mode": rule["mode"], "settlement_time": run, "settles_weekends": rule["weekends"], "pending_kobo": pending, "pending_count": n_pending, "due_today_kobo": due_today, "due_today_count": n_due,
+    return {"settlement_days": days, "settlement_mode": rule["mode"], "settlement_time": run, "settles_weekends": rule["weekends"], "confirmed_by_monnify": bool(watching), "tracking_since": watching.isoformat() if watching else None, "pending_kobo": pending, "pending_count": n_pending, "due_today_kobo": due_today, "due_today_count": n_due,
             "late_kobo": late, "late_count": n_late, "late_items": late_items, "unknown_fee_count": unknown_fee,
             "includes_due_today": include_due_today, "pending_by_settlement_day": [{"day": k, "amount_kobo": v} for k, v in sorted(by_day.items())],
             "note": note}
@@ -184,6 +226,10 @@ async def transactions(db: AsyncSession, start: date, end: date, section: str | 
     s, e = _range(start, end)
     rule = await settlement_rule(db)
     now = datetime.now(timezone.utc)
+    info = None
+    if rule["mode"] == "nightly":
+        from app.services import monnify_settlements as MS
+        info = await MS.settled_info(db, s)
     items: list[dict] = []
     summary: dict[str, dict[str, Any]] = {k: {"label": v, "count": 0, "amount_kobo": 0, "fees_kobo": 0, "commission_kobo": 0} for k, v in SECTIONS.items()}
 
@@ -192,8 +238,9 @@ async def transactions(db: AsyncSession, start: date, end: date, section: str | 
                 "SELECT f.reference, f.created_at, f.gross_kobo, f.customer_fee_kobo, f.credited_kobo, f.monnify_fee_kobo, u.full_name "
                 "FROM funding_records f LEFT JOIN users u ON u.id = f.user_id WHERE f.created_at >= :s AND f.created_at < :e ORDER BY f.created_at DESC"),
                 {"s": s, "e": e})).all():
-            kind, due = classify(created, rule, now)
-            st = {"pending": "pending settlement", "due_today": "due today", "late": "settled (expected)", "settled": "settled (expected)"}[kind]
+            got = (info or {}).get(ref, (None, None))
+            kind, due = classify(created, rule, now, got[1], confirmed=got[0] is not None)
+            st = "settled by Monnify" if got[0] is not None else {"pending": "pending settlement", "due_today": "due today", "late": "settled (expected)", "settled": "settled (expected)"}[kind]
             summary["funding"]["count"] += 1; summary["funding"]["amount_kobo"] += int(gross); summary["funding"]["fees_kobo"] += int(mfee or 0)
             items.append({"section": "funding", "reference": ref, "at": created.isoformat(), "who": name, "amount_kobo": int(gross),
                           "fee_kobo": int(mfee) if mfee is not None else None, "status": st, "settles_on": due.isoformat(),
@@ -234,6 +281,8 @@ async def center(db: AsyncSession, start: date, end: date) -> dict:
     pos = await settlement_position(db)
     status = wallet_status(wallet["available_kobo"] / 100, th) if wallet["available_kobo"] is not None else "unreachable"
     tx = await transactions(db, start, end, limit=0)
+    from app.services import monnify_settlements as MS
     return {"wallet": {**wallet, "status": status}, "thresholds": th, "settlement": pos, "sections": tx["sections"],
+            "recent_settlements": await MS.recent(db),
             "late_alerts_enabled": (await cfg.get_config_value(db, LATE_ALERT_KEY, "true")) != "false",
             "available_plus_pending_kobo": (wallet["available_kobo"] or 0) + pos["pending_kobo"]}
