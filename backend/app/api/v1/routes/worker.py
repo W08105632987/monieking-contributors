@@ -783,6 +783,7 @@ async def list_all_jobs(
     db: AsyncSession = Depends(get_db),
 ):
     """Director: list all manual service requests with optional filters."""
+    page, page_size = max(1, page), min(max(1, page_size), 50)
     from sqlalchemy import func as sqlfunc
     q = select(ManualServiceRequest)
     is_disputed = bool(job_status and job_status.lower() == "disputed")
@@ -812,7 +813,8 @@ async def list_all_jobs(
     elif pool_type == "open":
         q = q.where(ManualServiceRequest.referred_worker_id.is_(None))
 
-    q = q.order_by(ManualServiceRequest.created_at.desc())
+    # Newest first by the day the job was DONE (completed), or started if it is still open, so the list can be shown in day batches.
+    q = q.order_by(sqlfunc.coalesce(ManualServiceRequest.completed_at, ManualServiceRequest.created_at).desc(), ManualServiceRequest.id)
 
     total_q = select(sqlfunc.count()).select_from(ManualServiceRequest)
     if is_disputed:
@@ -838,10 +840,14 @@ async def list_all_jobs(
         d_rows = (await db.scalars(select(Dispute).where(Dispute.id.in_(dispute_ids)))).all()
         disputes_map = {d.id: d for d in d_rows}
 
+    from app.services import job_timeline
+    awaiting = await job_timeline.awaiting_since(db, [j.id for j in rows if j.status == ManualServiceStatus.AWAITING_PROVIDER])
     serialized = []
     for job in rows:
         await db.refresh(job, ["customer", "claimed_by", "referred_worker"])
         d = _serialize_job(job)
+        d.update(job_timeline.list_fields(job, awaiting.get(job.id)))
+        d["worker_type"] = job.worker_type or ("affiliated" if job.claimed_by_id else None)
         d["worker_name"] = job.claimed_by.full_name if job.claimed_by else None
         d["referred_worker_name"] = job.referred_worker.full_name if job.referred_worker else None
 
@@ -855,6 +861,16 @@ async def list_all_jobs(
         serialized.append(d)
     await presign(serialized)
     return {"data": serialized, "total": total, "page": page, "page_size": page_size}
+
+
+@router.get("/jobs/{job_id}/timeline")
+async def job_timeline_view(job_id: uuid.UUID, current_user: DirectorOrAdmin, db: AsyncSession = Depends(get_db)):
+    """Director: where one job is and how it got there. Dates of every stage, how long each stage took, and (once finished) the total time."""
+    from app.services import job_timeline
+    job = await db.get(ManualServiceRequest, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return await job_timeline.timeline(db, job)
 
 
 # ─── SLA Reclaim (internal, call from background task / cron) ─────────────────

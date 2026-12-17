@@ -283,6 +283,7 @@
   "GET /api/v1/worker/earnings/summary": "service_worker",
   "GET /api/v1/worker/jobs/active": "service_worker",
   "GET /api/v1/worker/jobs/all": "admin,director",
+  "GET /api/v1/worker/jobs/{job_id}/timeline": "admin,director",
   "GET /api/v1/worker/jobs/mine": "service_worker",
   "GET /api/v1/worker/jobs/pool": "service_worker",
   "GET /api/v1/worker/jobs/referred": "service_worker",

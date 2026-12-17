@@ -11,7 +11,7 @@ import { Period, SOURCE_TEXT, parseAmount, presetPeriod, ymd } from '@/lib/accou
 import CompanyFunds from './CompanyFunds'
 
 interface Totals { revenue_kobo: number; provider_cost_kobo: number; gross_profit_kobo: number; expenses_kobo: number; other_income_kobo?: number; net_profit_kobo: number }
-interface Service { key: string; label: string; group: string; count: number; volume_kobo: number; revenue_kobo: number; cost_kobo: number; margin_kobo: number; cost_source: string; unpriced_events: number; note?: string | null; markup_kobo?: number; commission_kobo?: number; tiers?: { tier: string; label: string; count: number; revenue_kobo: number; provider_cost_kobo: number; margin_kobo: number; unpriced: number; has_own_cost: boolean }[] }
+interface Service { key: string; label: string; group: string; count: number; volume_kobo: number; revenue_kobo: number; cost_kobo: number; margin_kobo: number; cost_source: string; unpriced_events: number; note?: string | null; markup_kobo?: number; commission_kobo?: number; company_jobs?: number; affiliated_jobs?: number; tiers?: { tier: string; label: string; count: number; revenue_kobo: number; provider_cost_kobo: number; commission_kobo?: number; company_jobs?: number; affiliated_jobs?: number; margin_kobo: number; unpriced_events: number; has_own_cost: boolean }[] }
 interface Report {
   start: string; end: string; totals: Totals; services: Service[]
   expenses: { total_kobo: number; by_category: { category: string; total_kobo: number; count: number }[] }
@@ -151,7 +151,7 @@ function Overview({ rep, series, seriesLoading, seriesError, loading, goPrices }
       <div className={card}>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           <Tile label="Revenue" value={money(t.revenue_kobo)} sub="our charges, plus markup and commission on bills" />
-          <Tile label="Provider costs" value={money(t.provider_cost_kobo)} sub="what providers charge us (not bills: we earn on those)" />
+          <Tile label="Provider costs" value={money(t.provider_cost_kobo)} sub="providers + worker commissions (affiliated workers pay the provider themselves)" />
           <Tile label="Gross profit" value={money(t.gross_profit_kobo)} tone={tone(t.gross_profit_kobo)} sub="revenue minus provider costs" />
           <Tile label="Expenses" value={money(t.expenses_kobo)} sub="entered by directors" />
           <Tile label="Other income" value={money(t.other_income_kobo ?? 0)} sub="earned outside the app" />
@@ -302,7 +302,7 @@ function Services({ rep, loading }: { rep?: Report; loading: boolean }) {
               {!!s.tiers?.length && (
                 <div className="mt-1 space-y-0.5 border-l-2 border-green-200 pl-2 dark:border-night-400">
                   {s.tiers.filter((t) => t.count > 0).map((t) => (
-                    <p key={t.tier} className="text-[10px] text-green-700 dark:text-night-200">{t.label}: {t.count} done · revenue {money(t.revenue_kobo)} · cost {money(t.provider_cost_kobo)} · <span className={t.margin_kobo < 0 ? 'font-bold text-red-600' : ''}>margin {money(t.margin_kobo)}</span>{t.unpriced > 0 && ' · no price'}</p>
+                    <p key={t.tier} className="text-[10px] text-green-700 dark:text-night-200">{t.label}: {t.count} done{t.company_jobs != null && <> ({t.company_jobs} company, {t.affiliated_jobs ?? 0} affiliated)</>} · revenue {money(t.revenue_kobo)} · provider cost {money(t.provider_cost_kobo)} (company jobs) · worker commission {money(t.commission_kobo ?? 0)} · <span className={t.margin_kobo < 0 ? 'font-bold text-red-600' : ''}>margin {money(t.margin_kobo)}</span>{t.unpriced_events > 0 && ` · ${t.unpriced_events} company job${t.unpriced_events === 1 ? '' : 's'} without a provider price`}</p>
                   ))}
                 </div>
               )}

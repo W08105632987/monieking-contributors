@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   Plus, Search, RefreshCw, X, Copy, Check,
-  ArrowUpRight, Phone, CheckCircle2
+  ArrowUpRight, Phone, CheckCircle2, Hourglass, Clock
 } from 'lucide-react'
 import toast from '@/lib/notify'
 import { api, getErrorMessage } from '@/lib/api'
 import { formatNaira, copyToClipboard, formatServiceCategory, formatServiceType } from '@/lib/utils'
+import { JobTimelineSheet } from '@/components/director/JobTimelineSheet'
+import { fmtDuration, groupByDay, isOpen, jobDay, secondsSince, STAGE_TEXT, type Stage } from '@/lib/jobTimeline'
 
 interface WorkerListItem {
   id: string
@@ -61,6 +63,12 @@ interface JobOverview {
   commission_status?: string | null
   commission_held_kobo?: number | null
   created_at: string
+  worker_type?: 'affiliated' | 'company' | null
+  stage: Stage
+  stage_label: string
+  stage_since: string | null
+  done_at: string | null
+  took_seconds: number | null
 }
 
 interface PayoutRequest {
@@ -127,21 +135,29 @@ export default function ServiceWorkersPage() {
   })
 
   // 3. Jobs Pool & Oversight Query
-  const { data: jobsData, isLoading: loadingJobs, refetch: refetchJobs } = useQuery<{
+  const JOBS_PER_BATCH = 20
+  const { data: jobsPages, isLoading: loadingJobs, refetch: refetchJobs, fetchNextPage, hasNextPage, isFetchingNextPage } = useInfiniteQuery<{
     data: JobOverview[]
     total: number
+    page: number
   }>({
     queryKey: ['director-jobs-all', jobStatusFilter, jobCategoryFilter, poolTypeFilter],
-    queryFn: async () => {
-      const params: Record<string, string> = {}
+    initialPageParam: 1,
+    queryFn: async ({ pageParam }) => {
+      const params: Record<string, string | number> = { page: pageParam as number, page_size: JOBS_PER_BATCH }
       if (jobStatusFilter !== 'all') params.job_status = jobStatusFilter
       if (jobCategoryFilter !== 'all') params.category = jobCategoryFilter
       if (poolTypeFilter !== 'all') params.pool_type = poolTypeFilter
       const res = await api.get('/worker/jobs/all', { params })
       return res.data
     },
-    refetchInterval: 12000,
+    getNextPageParam: (last, all) => (all.length * JOBS_PER_BATCH < last.total ? all.length + 1 : undefined),
+    refetchInterval: 15000,
   })
+  // Same shape the page used before: one list and a total, now loaded a batch at a time.
+  const jobsData = jobsPages ? { data: jobsPages.pages.flatMap((pg) => pg.data), total: jobsPages.pages[0]?.total ?? 0 } : undefined
+  const [openJobId, setOpenJobId] = useState<string | null>(null)
+  const jobBatches = groupByDay(jobsData?.data ?? [], jobDay)
 
   // 4. Pending Payouts Query
   const { data: payoutsData, isLoading: loadingPayouts, refetch: refetchPayouts } = useQuery<PayoutRequest[]>({
@@ -593,17 +609,17 @@ export default function ServiceWorkersPage() {
 
             {/* Status Filter pills */}
             <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-              {['all', 'pending', 'in_progress', 'completed', 'disputed', 'rejected'].map((st) => (
+              {['all', 'pending', 'in_progress', 'awaiting_provider', 'completed', 'disputed', 'rejected'].map((st) => (
                 <button
                   key={st}
                   onClick={() => setJobStatusFilter(st)}
                   className={`px-3 py-1.5 rounded-full text-xs font-bold uppercase whitespace-nowrap transition-colors ${
                     jobStatusFilter === st
-                      ? 'bg-green-800 text-white shadow-sm'
+                      ? (st === 'awaiting_provider' ? 'bg-purple-800 text-white shadow-sm' : 'bg-green-800 text-white shadow-sm')
                       : 'bg-white dark:bg-night-800 text-green-800 dark:text-night-300 border border-green-200 dark:border-night-700'
                   }`}
                 >
-                  {st.replace('_', ' ')}
+                  {st === 'awaiting_provider' ? 'awaiting provider' : st.replace('_', ' ')}
                 </button>
               ))}
             </div>
@@ -643,11 +659,22 @@ export default function ServiceWorkersPage() {
                 No jobs found under this status filter.
               </div>
             ) : (
-              <div className="space-y-3">
-                {jobsData.data.map((job) => (
+              <div className="space-y-5">
+                {jobBatches.map((batch) => (
+                  <section key={batch.key} aria-label={batch.label}>
+                    <div className="sticky top-0 z-10 -mx-1 mb-2 flex items-center justify-between bg-green-50/95 px-1 py-1.5 dark:bg-night-900/95">
+                      <h3 className="text-xs font-extrabold uppercase tracking-wide text-green-800 dark:text-night-100">{batch.label}</h3>
+                      <span className="text-[10px] font-bold text-green-600 dark:text-night-300">{batch.items.length} job{batch.items.length === 1 ? '' : 's'}</span>
+                    </div>
+                    <div className="space-y-3">
+                {batch.items.map((job) => (
                   <div
                     key={job.id}
-                    className="p-4 rounded-2xl bg-white dark:bg-night-800 border border-green-100 dark:border-night-700 shadow-sm space-y-2.5"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setOpenJobId(job.id)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenJobId(job.id) } }}
+                    className="p-4 rounded-2xl bg-white dark:bg-night-800 border border-green-100 dark:border-night-700 shadow-sm space-y-2.5 cursor-pointer active:scale-[0.99] transition-transform"
                   >
                     <div className="flex items-start justify-between">
                       <div>
@@ -659,14 +686,18 @@ export default function ServiceWorkersPage() {
                             className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
                               job.dispute_id
                                 ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300'
-                                : job.status === 'completed'
+                                : job.stage === 'completed'
                                 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                : job.status === 'in_progress'
+                                : job.stage === 'processing'
                                 ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : job.stage === 'awaiting_provider'
+                                ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300'
+                                : job.stage === 'failed'
+                                ? 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
                                 : 'bg-slate-100 text-slate-800 dark:bg-night-700 dark:text-night-300'
                             }`}
                           >
-                            {job.dispute_id ? `Disputed: ${job.dispute_status || 'active'}` : job.status.replace('_', ' ')}
+                            {job.dispute_id ? `Disputed: ${job.dispute_status || 'active'}` : (STAGE_TEXT[job.stage] ?? job.status.replace('_', ' '))}
                           </span>
                           {job.referred_worker_name && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300">
@@ -682,6 +713,19 @@ export default function ServiceWorkersPage() {
                             Customer: {job.customer_name}
                           </p>
                         )}
+                        <p className="mt-1 flex items-center gap-1.5 text-[11px] font-semibold text-green-700 dark:text-night-200">
+                          {isOpen(job.stage) ? (
+                            <>
+                              {job.stage === 'awaiting_provider' ? <Hourglass className="h-3 w-3 text-purple-600" /> : <Clock className="h-3 w-3 text-amber-600" />}
+                              <span>{STAGE_TEXT[job.stage]} · {fmtDuration(secondsSince(job.stage_since))}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-600" />
+                              <span>{job.stage === 'completed' ? 'Completed' : 'Closed'} in {fmtDuration(job.took_seconds)}</span>
+                            </>
+                          )}
+                        </p>
                       </div>
 
                       <div className="text-right">
@@ -707,7 +751,7 @@ export default function ServiceWorkersPage() {
                           ) : null}
                         </div>
                         <button
-                          onClick={() => navigate(`/disputes/${job.dispute_id}`)}
+                          onClick={(e) => { e.stopPropagation(); navigate(`/disputes/${job.dispute_id}`) }}
                           className="bg-purple-700 hover:bg-purple-800 text-white font-bold text-xs px-3 py-1.5 rounded-lg active:scale-95 transition-all shadow-sm flex items-center gap-1"
                         >
                           <span>Open Dispute</span>
@@ -728,6 +772,7 @@ export default function ServiceWorkersPage() {
                       {job.worker_result_file_url && (
                         <a
                           href={job.worker_result_file_url}
+                          onClick={(e) => e.stopPropagation()}
                           target="_blank"
                           rel="noreferrer"
                           className="text-xs font-bold text-green-700 dark:text-brand-gold hover:underline flex items-center gap-1"
@@ -739,6 +784,18 @@ export default function ServiceWorkersPage() {
                     </div>
                   </div>
                 ))}
+                    </div>
+                  </section>
+                ))}
+                {hasNextPage && (
+                  <button
+                    onClick={() => fetchNextPage()}
+                    disabled={isFetchingNextPage}
+                    className="w-full rounded-2xl border border-green-200 bg-white py-3 text-xs font-extrabold text-green-800 active:scale-[0.99] disabled:opacity-60 dark:border-night-600 dark:bg-night-800 dark:text-night-100"
+                  >
+                    {isFetchingNextPage ? 'Loading older jobs...' : `Load older jobs (${Math.max(0, (jobsData?.total ?? 0) - (jobsData?.data.length ?? 0))} more)`}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -827,6 +884,8 @@ export default function ServiceWorkersPage() {
           </div>
         )}
       </main>
+
+      <JobTimelineSheet jobId={openJobId} onClose={() => setOpenJobId(null)} />
 
       {/* ── Add Worker Modal ── */}
       <AnimatePresence>

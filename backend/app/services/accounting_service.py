@@ -275,13 +275,19 @@ async def _titles(db: AsyncSession) -> dict[str, str]:
 
 
 def _manual_row(cat: str, title: str, rev, comm, c, n, un, company_n=0) -> dict:
+    """One worker-handled service. WHO did the job decides what it cost us:
+      company worker    -> we paid the provider, so the cost is the provider's charge (no commission).
+      affiliated worker -> the worker paid the provider out of their own pocket, so the cost to us is only the commission we pay the worker.
+    `c` is therefore the provider charge for COMPANY jobs only; affiliated jobs never add a provider cost."""
     key = f"identity.{cat}"
-    note = ("Cost = the worker's commission + what the provider charges us per request (price book). Counted when the job is completed successfully; failed jobs are refunded and earn nothing.")
+    note = ("Company worker jobs: cost = what the provider charges us. Affiliated worker jobs: cost = the worker's commission only, because the worker "
+            "pays the provider from their own money. Counted when the job is completed successfully; failed jobs are refunded and earn nothing.")
     if company_n:
-        note += (f" {int(company_n)} of these {int(n)} jobs were done by company workers: no commission, so only the provider charge is the cost.")
+        note += f" {int(company_n)} of these {int(n)} jobs were done by company workers."
     row = _row(f"manual_{cat}", title, "Services", rev, int(comm) + int(c), n, 0, "rate", un, [key], note)
     row["company_jobs"] = int(company_n or 0)
     row["affiliated_jobs"] = max(0, int(n or 0) - int(company_n or 0))
+    row["commission_kobo"], row["provider_cost_kobo"] = int(comm), int(c)
     return row
 
 
@@ -510,9 +516,10 @@ async def _manual_rows(db: AsyncSession, windows: list[Window], rates: dict) -> 
             key = own if (own and rates.get(own)) else service_key
             if rates.get(key):
                 conds = " OR ".join(f"(service_category = '{r}' AND COALESCE(service_type, '') = '{s}')" for r, s in sorted(sources[(canon, tier)]))
-                pr = await _priced_multi(db, rates, key, windows, "manual_service_requests", "completed_at", f"status = 'successful' AND ({conds})", "price_kobo")
+                # Only COMPANY workers' jobs carry a provider cost: an affiliated worker pays the provider themselves.
+                pr = await _priced_multi(db, rates, key, windows, "manual_service_requests", "completed_at", f"status = 'successful' AND worker_type = 'company' AND ({conds})", "price_kobo")
             else:
-                pr = [(0, cells[i][0], cells[i][0]) for i in range(W)]    # no cost typed anywhere: cost shown as 0, every job flagged
+                pr = [(0, cells[i][3], cells[i][3]) for i in range(W)]    # no cost typed anywhere: cost shown as 0, every COMPANY job flagged
             lines.append((tier, key, cells, pr))
         for i in range(W):
             live = [ln for ln in lines if ln[2][i][0]]
@@ -524,7 +531,7 @@ async def _manual_rows(db: AsyncSession, windows: list[Window], rates: dict) -> 
             row["rate_keys"] = [service_key] + [ln[1] for ln in live if ln[1] != service_key]
             row["tiers"] = [{"tier": t or "default", "label": labels.get(t) or (_humanize(t) if t else "No tier recorded"), "count": c[i][0], "revenue_kobo": c[i][1],
                              "commission_kobo": c[i][2], "provider_cost_kobo": p[i][0], "margin_kobo": c[i][1] - c[i][2] - p[i][0],
-                             "unpriced_events": p[i][2], "rate_key": k, "has_own_cost": k != service_key}
+                             "company_jobs": c[i][3], "affiliated_jobs": max(0, c[i][0] - c[i][3]), "unpriced_events": p[i][2], "rate_key": k, "has_own_cost": k != service_key}
                             for t, k, c, p in live]
             out[i].append(row)
     return out
