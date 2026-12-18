@@ -5,6 +5,7 @@ import { queryClient } from '@/lib/queryClient'
 import { useWalletStore } from '@/store/wallet.store'
 import { useNotificationsStore } from '@/store/notifications.store'
 import { recordActivity, applyBootIdleGate } from '@/lib/activityTracker'
+import { clearPersistedCache } from '@/lib/queryPersist'
 
 interface AuthState {
   user: AuthUser | null
@@ -48,6 +49,7 @@ export const useAuthStore = create<AuthState>()(
         useWalletStore.getState().reset()
         useNotificationsStore.getState().reset()
         queryClient.clear()
+        clearPersistedCache()   // the saved copy of their screens goes too
       },
     }),
     {

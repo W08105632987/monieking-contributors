@@ -9,12 +9,16 @@
 
 export const GENERIC_ERROR = 'Something went wrong. Please try again in a moment.'
 export const UNAVAILABLE_ERROR = 'This service is temporarily unavailable. Please try again in a few minutes.'
-export const NETWORK_ERROR = 'Could not reach the server. Check your connection and try again.'
-export const SLOW_ERROR =
-  'This is taking longer than expected. Check your connection and try again. If it keeps happening, the request may have gone through, so check before retrying anything money-related.'
+export const NETWORK_ERROR = 'No internet connection. Check it and try again.'
+export const SLOW_ERROR = 'Your connection is weak. Check it and try again.'
+export const SESSION_ERROR = 'Your session has ended. Please sign in again.'
 export const INVALID_INPUT_ERROR = 'Please check the details you entered and try again.'
 
 const MAX_LEN = 240
+
+/** The server's wording for "you have no valid session". Say it in plain words (or, with no internet, say that instead). */
+const AUTH_STATE = /not authenticated|could not validate credentials|invalid (?:or expired )?token|token (?:has )?expired|session (?:has )?expired/i
+const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
 
 const PATTERNS: RegExp[] = [
   /\bhttp\s*[1-5]\d\d\b/i,
@@ -85,11 +89,13 @@ export function friendlyError(error: unknown, fallback: string = GENERIC_ERROR):
     message?: unknown
     isAxiosError?: boolean
   }
+  if (isOffline() && (!e.response || e.isAxiosError)) return NETWORK_ERROR   // whatever else went wrong, the real reason is no internet
   const data = e.response?.data
   if (data !== undefined && data !== null) {
     const detail = typeof data === 'object' ? (data.detail ?? data.message) : undefined
     if (detail !== undefined) {
       const status = e.response?.status ?? 0
+      if ((status === 401 || status === 403) && typeof detail === 'string' && AUTH_STATE.test(detail)) return SESSION_ERROR
       return detailText(detail, status >= 500 ? UNAVAILABLE_ERROR : fallback)
     }
   }

@@ -57,7 +57,7 @@ export function TopUpSheet({ open, onClose }: { open: boolean; onClose: () => vo
   )
 }
 
-type WdPreview = { charge_kobo: number; you_receive_kobo: number; loses_dividend: boolean; mode: 'director_payout' | 'instant'; needs_bank: boolean
+type WdPreview = { charge_kobo: number; sms_charge_kobo?: number; you_receive_kobo: number; loses_dividend: boolean; mode: 'director_payout' | 'instant'; needs_bank: boolean
   account: { bank_name: string | null; account_number: string; account_name: string } | null }
 
 export function WithdrawSheet({ open, onClose, member, rules }: { open: boolean; onClose: () => void; member: MemberSummary; rules: PublicRules }) {
@@ -107,6 +107,7 @@ export function WithdrawSheet({ open, onClose, member, rules }: { open: boolean;
         <div className="mt-4 space-y-3">
           <div className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
             <p>Early withdrawal charge ({pctText(rules.early_withdrawal_bps)}): <b>{formatNaira(preview.charge_kobo)}</b>, which goes to the dividend pool.</p>
+            {!!preview.sms_charge_kobo && <p>Cooperative text alert fees so far: <b>{formatNaira(preview.sms_charge_kobo)}</b>, taken off this payout.</p>}
             <p className="mt-1">You receive: <b>{formatNaira(preview.you_receive_kobo)}</b></p>
             {preview.loses_dividend && <p className="mt-2 font-bold">You will not share this year's dividend if you withdraw.</p>}
           </div>

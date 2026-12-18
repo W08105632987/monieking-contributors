@@ -69,7 +69,7 @@ async def build_feed(db: AsyncSession, *, actor_id: uuid.UUID, is_officer: bool,
         items += [coop_withdrawal_item(w) for w in cw]
         from app.models.wallet import Wallet, WalletTransaction
         ct = (await db.execute(select(WalletTransaction).join(Wallet, Wallet.id == WalletTransaction.wallet_id)
-                               .where(Wallet.owner_id == customer_id, WalletTransaction.related_entity_type == "coop")
+                               .where(Wallet.owner_id == customer_id, WalletTransaction.related_entity_type.in_(("coop", "coop_officer")))
                                .order_by(WalletTransaction.created_at.desc()).limit(limit))).scalars().all()
         items += [coop_wallet_item(t) for t in ct]       # joining payments, top-ups, loan repayments, and payouts, as the wallet saw them
     return merge(items, limit)

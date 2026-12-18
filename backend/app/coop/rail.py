@@ -24,18 +24,30 @@ def is_wallet_rail(rules: Rules) -> bool:
     return bool(rules.get("coop_live_funds")) and rules.get("money_rail") == "wallet"
 
 
-async def debit_member(db: AsyncSession, rules: Rules, user_id: uuid.UUID, amount: int, reference: str, description: str) -> None:
-    """Money going INTO the cooperative from the member's wallet. No-op on the test ledger."""
+async def debit_member(db: AsyncSession, rules: Rules, user_id: uuid.UUID, amount: int, reference: str, description: str,
+                       payer_id: uuid.UUID | None = None) -> None:
+    """Money going INTO the cooperative from the member's wallet. No-op on the test ledger.
+
+    `payer_id`: an officer paying for a customer they manage. The money still belongs to the member (it goes into THEIR
+    cooperative balance); the officer's wallet is only where it comes out of, because the customer handed the officer cash
+    and the officer already put that cash into her own wallet. The wallet line is tagged `coop_officer` so the accounting
+    center can show officer-paid cooperative money separately from members paying for themselves.
+    """
     if not is_wallet_rail(rules) or amount <= 0:
         return
     from app.models.wallet import TxCategory
     from app.services.wallet_service import debit_wallet, get_or_create_wallet
-    wallet = await get_or_create_wallet(db, user_id)
+    by_officer = payer_id is not None and payer_id != user_id
+    wallet = await get_or_create_wallet(db, payer_id if by_officer else user_id)
     if wallet.is_frozen:
         raise CoopError("Your wallet is frozen. Please contact support.", 409, "wallet_frozen")
     try:
-        await debit_wallet(db, wallet=wallet, amount_kobo=amount, category=TxCategory.CONTRIBUTION, reference=f"coop:{reference}",
-                           description=f"Cooperative: {description}", initiated_by=user_id, related_entity_type="coop")
+        await debit_wallet(db, wallet=wallet, amount_kobo=amount,
+                           category=TxCategory.OFFICER_CONTRIBUTION if by_officer else TxCategory.CONTRIBUTION,
+                           reference=f"coop:{reference}",
+                           description=f"Cooperative: {description}",
+                           initiated_by=payer_id if by_officer else user_id,
+                           related_entity_type="coop_officer" if by_officer else "coop")
     except Exception as e:  # insufficient funds etc. come back as an HTTPException
         detail = getattr(e, "detail", None)
         raise CoopError(str(detail or "Your wallet balance is too low"), 409, "wallet_debit_failed")

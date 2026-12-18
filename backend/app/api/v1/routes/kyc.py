@@ -114,7 +114,7 @@ async def _record_kyc_lookup(db: AsyncSession, *, tier: str, outcome: str, user_
         logger.warning("kyc lookup record failed (%s): %s", outcome, e)
 
 
-async def lookup_nin_name(db: AsyncSession, number: str, *, notify_uid=None, user_id=None) -> tuple[dict, str]:
+async def lookup_nin_name(db: AsyncSession, number: str, *, notify_uid=None, user_id=None, source: str | None = None) -> tuple[dict, str]:
     """Look a NIN up with Techhub and return (normalised fields, verified full name).
     Shared by the customer's own KYC page and the director's help-a-customer tool. Raises HTTPException."""
     try:
@@ -124,7 +124,7 @@ async def lookup_nin_name(db: AsyncSession, number: str, *, notify_uid=None, use
 
     cfg = await vs.load_settings(db)
     kyc_tier = cfg.lookup_tier["nin"]
-    kyc_source = "customer" if notify_uid else "director"
+    kyc_source = source or ("customer" if notify_uid else "director")
     kyc_uid = user_id or notify_uid
     endpoint = C.ENDPOINTS.get(("nin", cfg.lookup_tier["nin"]))
     st = await vs._state_row(db, "nin")
@@ -239,7 +239,7 @@ async def nin_confirm(request: Request, body: NinConfirmBody, current_user: Curr
     return await finish_nin_kyc(db, current_user.id, number, proof["n"], actor_id=current_user.id)
 
 
-async def finish_nin_kyc(db: AsyncSession, user_id, number: str, verified_name: str, *, actor_id, assisted: bool = False):
+async def finish_nin_kyc(db: AsyncSession, user_id, number: str, verified_name: str, *, actor_id, assisted: bool = False, by: str = "director"):
     """Mark the NIN verified and complete KYC. `assisted` = a director did it for the customer."""
     user = await db.get(User, user_id)
     wallet = await get_or_create_wallet(db, user.id)
@@ -264,7 +264,7 @@ async def finish_nin_kyc(db: AsyncSession, user_id, number: str, verified_name: 
     if sealed:
         user.nin_encrypted = sealed
     user.kyc_completed_at = datetime.now(timezone.utc)
-    await log_action(db, actor_id=actor_id, action="kyc.verified_by_director" if assisted else "kyc.verified", entity_type="user", entity_id=str(user.id),
+    await log_action(db, actor_id=actor_id, action=f"kyc.verified_by_{by}" if assisted else "kyc.verified", entity_type="user", entity_id=str(user.id),
                      new_value={"kind": "nin", "id_last4": number[-4:], "verified_name": verified_name, "assisted": assisted})
     await db.commit()
     await invalidate_user_cache(str(user.id))

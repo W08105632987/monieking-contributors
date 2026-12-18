@@ -120,6 +120,24 @@ async def record_failure(db: AsyncSession, user: User, attempt: int) -> None:
 
 async def record_success(db: AsyncSession, user: User) -> None:
     await attempt_guard.clear(db, user.id, attempt_guard.LOGIN)
+    await count_self_login(db, user)
+
+
+SELF_LOGINS_TO_LOCK = 5
+
+
+async def count_self_login(db: AsyncSession, user: User) -> None:
+    """A customer an officer registered signs in on their own. After 5 of them it is certain the account is really theirs, so
+    the officer can no longer edit their details. Never allowed to break a sign-in."""
+    try:
+        if not getattr(user, "is_manual_customer", False):
+            return
+        user.self_login_count = int(user.self_login_count or 0) + 1
+        if user.self_login_count >= SELF_LOGINS_TO_LOCK and user.officer_edit_locked_at is None:
+            user.officer_edit_locked_at = datetime.now(timezone.utc)
+        await db.flush()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 async def password_grant(email: str, password: str) -> dict:

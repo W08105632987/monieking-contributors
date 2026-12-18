@@ -14,15 +14,22 @@ from app.coop.errors import CoopError
 from app.coop.models import CoopGuarantee, CoopLoan, CoopMember, CoopMemberBank, CoopWithdrawal
 from app.coop.settings_store import Rules
 from app.core.database import get_db
+from app.coop.acting import ActingOfficer, CoopUser
 from app.core.dependencies import CurrentUser
 from app.models.user import User
 
 router = APIRouter(prefix="/coop", tags=["coop"])
 
 
-async def _ctx(user: CurrentUser, db: AsyncSession = Depends(get_db)):
+async def _has_access(db, rules, user, officer) -> bool:
+    if officer is not None:      # an officer acting for a customer she manages: no pilot list for them
+        return bool(rules.get("coop_enabled"))
+    return await service.has_access(db, rules, user)
+
+
+async def _ctx(user: CoopUser, officer: ActingOfficer, db: AsyncSession = Depends(get_db)):
     rules = await settings_store.load_rules(db)
-    if not await service.has_access(db, rules, user):
+    if not await _has_access(db, rules, user, officer):
         raise CoopError("The cooperative is not open for you yet", 403, "no_access")
     return rules
 
@@ -37,6 +44,7 @@ def _k(v: int) -> int:
 class JoinBody(BaseModel):
     amount_kobo: int = Field(gt=0)
     nin_bypass: bool = False
+    customer_present: bool = False   # an officer joining a customer: "the customer is here and agreed"
     auth: Optional[AuthBody] = None
 
 
@@ -92,13 +100,24 @@ async def _summary(db, rules, m: CoopMember) -> dict:
             "pool_offer_kobo": m.pool_offer_kobo, "pool_whatsapp_ok": m.pool_whatsapp_ok, "pool_note": m.pool_note,
             "nin_bypassed": m.nin_bypassed, "disqualified_this_year": m.disqualified_year == logic.accounting_year(rules.today()),
             "balances": await service.itemised(db, rules, m), "fee_paid": bool(m.fee_paid_at), "next_of_kin": m.next_of_kin,
-            "has_bank": (await db.get(CoopMemberBank, m.id)) is not None}
+            "has_bank": (await db.get(CoopMemberBank, m.id)) is not None,
+            **await _managed_fields(db, m)}
+
+
+async def _managed_fields(db, m: CoopMember) -> dict:
+    """What an officer-joined membership shows: who manages it, whether the NIN is verified, the text-alert switch."""
+    u = await db.get(User, m.user_id)
+    officer = await db.get(User, m.joined_by_officer_id) if m.joined_by_officer_id else None
+    restricted = bool(u is not None and service.is_restricted(m, u))
+    return {"joined_by_officer": {"id": str(officer.id), "name": officer.full_name} if officer else None,
+            "nin_verified": bool(u and u.nin_linked), "restricted": restricted,
+            "coop_sms_enabled": bool(m.coop_sms_enabled), "sms_accrued_kobo": int(m.sms_accrued_kobo or 0)}
 
 
 @router.get("/status")
-async def status(user: CurrentUser, db: AsyncSession = Depends(get_db)):
+async def status(user: CoopUser, officer: ActingOfficer, db: AsyncSession = Depends(get_db)):
     rules = await settings_store.load_rules(db)
-    access = await service.has_access(db, rules, user)
+    access = await _has_access(db, rules, user, officer)
     out = {"enabled": bool(rules.get("coop_enabled")), "access": access, "test_mode": not rules.get("coop_live_funds"), "is_member": False,
            "now": rules.now().isoformat(), "clock_offset_days": int(rules.get("test_clock_offset_days"))}
     if not access:
@@ -123,37 +142,40 @@ async def status(user: CurrentUser, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/join")
-async def join(body: JoinBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
+async def join(body: JoinBody, user: CoopUser, officer: ActingOfficer, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
                idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     async def run():
         # Money moves from the wallet into the cooperative, so a payment PIN is always needed once funds are live.
-        await safety.require_step_up(db, rules, user, body.auth, "member", force=rail.is_wallet_rail(rules), secret="pin")
-        m = await service.join(db, rules, user, body.amount_kobo, body.nin_bypass)
+        # When an officer joins a customer, it is HER wallet and HER PIN, and she confirms the customer is with her.
+        if officer is not None and not body.customer_present:
+            raise CoopError("Confirm that the customer is with you before joining them", 400, "customer_not_present")
+        await safety.require_step_up(db, rules, officer or user, body.auth, "member", force=rail.is_wallet_rail(rules), secret="pin")
+        m = await service.join(db, rules, user, body.amount_kobo, body.nin_bypass, officer=officer)
         return await _summary(db, rules, m)
     return await safety.idempotent(db, user, idempotency_key, "join", run)
 
 
 @router.get("/me")
-async def me(user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def me(user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     m = await service.require_member(db, user)
     return {**await _summary(db, rules, m), "history": await insights.contribution_history(db, m.id, 50)}
 
 
 @router.post("/contributions")
-async def contribute(body: ContributeBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
+async def contribute(body: ContributeBody, user: CoopUser, officer: ActingOfficer, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
                      idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     m = await service.require_member(db, user)
 
     async def run():
         # Adding funds is confirmed with the payment PIN (not the withdrawal password), always once funds are live.
-        await safety.require_step_up(db, rules, user, body.auth, "member", force=rail.is_wallet_rail(rules), secret="pin")
-        await service.contribute(db, rules, m, body.amount_kobo, user.id)
+        await safety.require_step_up(db, rules, officer or user, body.auth, "member", force=rail.is_wallet_rail(rules), secret="pin")
+        await service.contribute(db, rules, m, body.amount_kobo, (officer or user).id, officer=officer)
         return await _summary(db, rules, m)
     return await safety.idempotent(db, user, idempotency_key, "contribute", run)
 
 
 @router.post("/withdrawals")
-async def withdraw(body: WithdrawBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
+async def withdraw(body: WithdrawBody, user: CoopUser, officer: ActingOfficer, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
                    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     m = await service.require_member(db, user)
     request_mode = service.withdraw_is_request(rules)
@@ -165,19 +187,19 @@ async def withdraw(body: WithdrawBody, user: CurrentUser, rules: Rules = Ctx, db
                 "needs_bank": bool(request_mode and b is None), **pv}
 
     async def run():
-        await safety.require_step_up(db, rules, user, body.auth, "member")
+        await safety.require_step_up(db, rules, officer or user, body.auth, "member", secret="pin" if officer else "password")
         if request_mode:
-            w = await service.request_withdrawal(db, rules, m, body.amount_kobo, user.id)
+            w = await service.request_withdrawal(db, rules, m, body.amount_kobo, (officer or user).id)
             return {"preview": False, "mode": "director_payout", "withdrawal": service.withdrawal_view(w),
                     "amount_kobo": w.amount_kobo, "charge_kobo": w.charge_kobo, "you_receive_kobo": w.net_kobo,
                     "member": await _summary(db, rules, m)}
-        pv = await service.withdraw(db, rules, m, body.amount_kobo, user.id)
+        pv = await service.withdraw(db, rules, m, body.amount_kobo, (officer or user).id)
         return {"preview": False, "mode": "instant", **pv, "member": await _summary(db, rules, m)}
     return await safety.idempotent(db, user, idempotency_key, "withdraw", run)
 
 
 @router.get("/withdrawals")
-async def my_withdrawals(user: CurrentUser, limit: int = Query(10, ge=1, le=50), offset: int = Query(0, ge=0), db: AsyncSession = Depends(get_db)):
+async def my_withdrawals(user: CoopUser, limit: int = Query(10, ge=1, le=50), offset: int = Query(0, ge=0), db: AsyncSession = Depends(get_db)):
     m = await service.member_of(db, user)       # a closing or closed member still sees their payout record
     if m is None:
         raise HTTPException(status_code=403, detail="Join the cooperative first")
@@ -188,13 +210,13 @@ async def my_withdrawals(user: CurrentUser, limit: int = Query(10, ge=1, le=50),
 
 
 @router.post("/withdrawals/{wid}/cancel")
-async def cancel_withdrawal(wid: uuid.UUID, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def cancel_withdrawal(wid: uuid.UUID, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     w = await service.cancel_withdrawal(db, rules, wid, user)
     return service.withdrawal_view(w)
 
 
 @router.get("/transparency")
-async def transparency(user: CurrentUser, range: str = Query("30d"), start: Optional[date] = None, end: Optional[date] = None,
+async def transparency(user: CoopUser, range: str = Query("30d"), start: Optional[date] = None, end: Optional[date] = None,
                        rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     await service.require_member(db, user)
     today = rules.today()
@@ -212,7 +234,7 @@ async def transparency(user: CurrentUser, range: str = Query("30d"), start: Opti
 
 
 @router.get("/settings/public")
-async def public_settings(user: CurrentUser, rules: Rules = Ctx):
+async def public_settings(user: CoopUser, rules: Rules = Ctx):
     return settings_store.public_summary(rules)
 
 
@@ -273,7 +295,7 @@ def t_need(card) -> int:
 
 
 @router.get("/loans/preview")
-async def loan_preview(amount_kobo: int, term_months: int, user: CurrentUser, rules: Rules = Ctx):
+async def loan_preview(amount_kobo: int, term_months: int, user: CoopUser, rules: Rules = Ctx):
     if amount_kobo <= 0 or term_months < 1 or term_months > int(rules.get("loan_term_months")):
         raise CoopError(f"Choose a term of 1 to {rules.get('loan_term_months')} months and an amount above zero")
     pv = service.instalment_preview(amount_kobo, term_months, int(rules.get("loan_rate_bps")), rules.today())
@@ -285,14 +307,14 @@ async def loan_preview(amount_kobo: int, term_months: int, user: CurrentUser, ru
 
 
 @router.post("/loans")
-async def request_loan(body: LoanBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def request_loan(body: LoanBody, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     m = await service.require_member(db, user)
     loan = await service.create_loan(db, rules, m, user, body.amount_kobo, body.term_months, body.purpose)
     return await _loan_detail(db, rules, loan)
 
 
 @router.get("/loans")
-async def my_loans(user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def my_loans(user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     m = await service.require_member(db, user)
     await service.sweep(db, rules)
     ls = (await db.execute(select(CoopLoan).where(CoopLoan.member_id == m.id).order_by(CoopLoan.created_at.desc()))).scalars().all()
@@ -308,21 +330,21 @@ async def _my_loan(db, user, loan_id) -> CoopLoan:
 
 
 @router.get("/loans/{loan_id}")
-async def loan_detail(loan_id: uuid.UUID, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def loan_detail(loan_id: uuid.UUID, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     await service.sweep(db, rules)
     loan = await _my_loan(db, user, loan_id)
     return await _loan_detail(db, rules, loan)
 
 
 @router.post("/loans/{loan_id}/cancel")
-async def cancel(loan_id: uuid.UUID, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def cancel(loan_id: uuid.UUID, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     loan = await _my_loan(db, user, loan_id)
     await service.cancel_loan(db, rules, loan, user)
     return await _loan_detail(db, rules, loan)
 
 
 @router.post("/loans/{loan_id}/invites")
-async def invite(loan_id: uuid.UUID, body: InviteBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def invite(loan_id: uuid.UUID, body: InviteBody, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     loan = await _my_loan(db, user, loan_id)
     gm = await db.get(CoopMember, body.guarantor_member_id)
     if not gm:
@@ -332,35 +354,35 @@ async def invite(loan_id: uuid.UUID, body: InviteBody, user: CurrentUser, rules:
 
 
 @router.post("/loans/{loan_id}/repay")
-async def repay(loan_id: uuid.UUID, body: RepayBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
+async def repay(loan_id: uuid.UUID, body: RepayBody, user: CoopUser, officer: ActingOfficer, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
                 idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     async def run():
-        await safety.require_step_up(db, rules, user, body.auth, "member", secret="pin")
-        res = await service.repay(db, rules, loan_id, user, body.amount_kobo, body.source)
+        await safety.require_step_up(db, rules, officer or user, body.auth, "member", secret="pin")
+        res = await service.repay(db, rules, loan_id, user, body.amount_kobo, body.source, officer=officer)
         loan = await db.get(CoopLoan, loan_id)
         return {**res, "loan": await _loan_detail(db, rules, loan)}
     return await safety.idempotent(db, user, idempotency_key, "repay", run)
 
 
 @router.post("/loans/{loan_id}/accept")
-async def accept_offer(loan_id: uuid.UUID, body: AuthOnly, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
+async def accept_offer(loan_id: uuid.UUID, body: AuthOnly, user: CoopUser, officer: ActingOfficer, rules: Rules = Ctx, db: AsyncSession = Depends(get_db),
                        idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     async def run():
-        await safety.require_step_up(db, rules, user, body.auth, "member", secret="pin")
+        await safety.require_step_up(db, rules, officer or user, body.auth, "member", secret="pin")
         loan = await service.accept_offer(db, rules, loan_id, user)
         return await _loan_detail(db, rules, loan)
     return await safety.idempotent(db, user, idempotency_key, "accept", run)
 
 
 @router.post("/loans/{loan_id}/decline-offer")
-async def decline_offer(loan_id: uuid.UUID, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def decline_offer(loan_id: uuid.UUID, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     loan = await service.decline_offer(db, rules, loan_id, user)
     return await _loan_detail(db, rules, loan)
 
 
 # ── guarantor side ──
 @router.get("/invites")
-async def invites(user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def invites(user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     m = await service.require_member(db, user)
     await service.sweep(db, rules)
     gs = (await db.execute(select(CoopGuarantee).where(CoopGuarantee.guarantor_id == m.id).order_by(CoopGuarantee.invited_at.desc()))).scalars().all()
@@ -385,13 +407,13 @@ async def _my_guarantee(db, user, gid) -> CoopGuarantee:
 
 
 @router.get("/invites/{gid}")
-async def open_invite(gid: uuid.UUID, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def open_invite(gid: uuid.UUID, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     g = await _my_guarantee(db, user, gid)
     return await service.open_invite(db, rules, g, user)
 
 
 @router.post("/invites/{gid}/sign")
-async def sign(gid: uuid.UUID, body: SignBody, request: Request, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def sign(gid: uuid.UUID, body: SignBody, request: Request, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     g = await _my_guarantee(db, user, gid)
     ip = request.headers.get("x-forwarded-for", request.client.host if request.client else "").split(",")[0].strip()
     await service.sign(db, rules, g, user, body.ticks, body.typed_name, ip, request.headers.get("user-agent", ""))
@@ -399,7 +421,7 @@ async def sign(gid: uuid.UUID, body: SignBody, request: Request, user: CurrentUs
 
 
 @router.post("/invites/{gid}/decline")
-async def decline(gid: uuid.UUID, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def decline(gid: uuid.UUID, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     g = await _my_guarantee(db, user, gid)
     await service.decline(db, rules, g, user)
     return {"ok": True}
@@ -407,13 +429,13 @@ async def decline(gid: uuid.UUID, user: CurrentUser, rules: Rules = Ctx, db: Asy
 
 # ── pool / profiles / dividend ──
 @router.get("/pool")
-async def pool(user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def pool(user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     m = await service.require_member(db, user)
     return await insights.pool_list(db, rules, m)
 
 
 @router.get("/pool/me")
-async def pool_me(user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def pool_me(user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     m = await service.require_member(db, user)
     s = await insights.stats(db, rules, m)
     return {"listed": m.pool_listed, "offer_kobo": m.pool_offer_kobo, "whatsapp_ok": m.pool_whatsapp_ok, "note": m.pool_note,
@@ -421,9 +443,10 @@ async def pool_me(user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depe
 
 
 @router.put("/pool/me")
-async def pool_set(body: PoolBody, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def pool_set(body: PoolBody, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     m = await service.require_member(db, user)
     if body.listed:
+        await service.require_verified(db, m, "Guaranteeing")
         if not (int(rules.get("guarantee_min_kobo")) <= body.offer_kobo <= int(rules.get("guarantee_max_kobo"))):
             raise CoopError(f"Your offer must be between {service.naira(int(rules.get('guarantee_min_kobo')))} and {service.naira(int(rules.get('guarantee_max_kobo')))}")
         if not body.whatsapp_ok:
@@ -434,7 +457,7 @@ async def pool_set(body: PoolBody, user: CurrentUser, rules: Rules = Ctx, db: As
 
 
 @router.get("/members/{member_id}/profile")
-async def member_profile(member_id: uuid.UUID, user: CurrentUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def member_profile(member_id: uuid.UUID, user: CoopUser, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     viewer = await service.member_of(db, user)
     target = await db.get(CoopMember, member_id)
     if not target:
@@ -443,6 +466,6 @@ async def member_profile(member_id: uuid.UUID, user: CurrentUser, rules: Rules =
 
 
 @router.get("/dividend")
-async def dividend(user: CurrentUser, extra_kobo: int = 0, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
+async def dividend(user: CoopUser, extra_kobo: int = 0, rules: Rules = Ctx, db: AsyncSession = Depends(get_db)):
     m = await service.require_member(db, user)
     return await insights.dividend(db, rules, m, max(extra_kobo, 0))

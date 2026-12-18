@@ -4,9 +4,11 @@ For MVP: registration works without Supabase Admin SDK.
 We use Supabase client directly from the frontend for auth,
 and just create the platform user record here on the backend.
 """
+import re
 import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
@@ -53,6 +55,33 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 LEGAL_DOCUMENT_VERSION = "2026-09-01"
 
 
+UNDER_OFFICER_MSG = "You are already registered under a zonal officer. Please contact your zonal officer for your login details."
+PHONE_EXISTS_MSG = "This phone number already exists. Please log in instead."
+
+
+def phone_taken_message(user: User) -> str:
+    """Why a phone number cannot be used to sign up. A customer an officer registered must go to that officer, not try again here."""
+    return UNDER_OFFICER_MSG if (user.is_manual_customer or user.managing_officer_id) else PHONE_EXISTS_MSG
+
+
+class PhoneBody(BaseModel):
+    phone_number: str
+
+
+@router.post("/check-phone")
+@limiter.limit("12/minute")
+async def check_phone(request: Request, body: PhoneBody, db: AsyncSession = Depends(get_db)):
+    """Asked as soon as the sign-up form has the phone number, so a person who already has an account hears it on the first screen,
+    not after filling in everything. Public (there is no session yet) and tightly rate limited."""
+    phone = re.sub(r"\s+", "", body.phone_number or "")
+    if not phone:
+        raise HTTPException(status_code=422, detail="Enter your phone number.")
+    existing = (await db.execute(select(User).where(User.phone_number == phone))).scalars().first()
+    if existing:
+        raise HTTPException(status_code=409, detail=phone_taken_message(existing))
+    return {"available": True}
+
+
 @router.post("/signup-session")
 @limiter.limit("5/minute")
 async def signup_session(request: Request, response: Response, body: LoginRequest, db: AsyncSession = Depends(get_db)):
@@ -71,9 +100,9 @@ async def signup_session(request: Request, response: Response, body: LoginReques
     # lockout that /auth/login enforces. It exists only for the instant of registration, before the platform
     # user row exists. If a platform account already has this phone number it is a real, registered customer —
     # refuse, so this can never be used to guess their password around the lockout.
-    existing = (await db.execute(select(User.id).where(User.phone_number == body.phone_number))).first()
+    existing = (await db.execute(select(User).where(User.phone_number == body.phone_number))).scalars().first()
     if existing:
-        raise HTTPException(status_code=400, detail="Could not start a session. Please log in instead.")
+        raise HTTPException(status_code=409, detail=phone_taken_message(existing))
     email = phone_to_email_alias(body.phone_number)
     session = await password_grant(email, body.password)
     set_session_cookies(response, session["access_token"], session.get("refresh_token"))
@@ -127,16 +156,12 @@ async def register_customer(
     We create the platform user record and wallet here.
     """
     # Check phone uniqueness
-    existing = await db.execute(
-        select(User).where(User.phone_number == body.phone_number)
-    )
-    if existing.scalar_one_or_none():
-        raise HTTPException(
-            status_code=400,
-            detail="This phone number is already registered. Please login instead."
-        )
-
     user_id = uuid.UUID(current_user_id)
+    existing = (await db.execute(select(User).where(User.phone_number == body.phone_number))).scalars().first()
+    if existing:
+        if existing.id == user_id:    # the same person retrying a sign-up that already went through: hand back their account
+            return await build_user_response(db, existing)
+        raise HTTPException(status_code=409, detail=phone_taken_message(existing))
 
     # The account name on file is whatever the BANK says it is, never what was typed. If the app sent a bank code,
     # confirm it again here; a wrong number is a hard stop, a lookup outage falls back to what the app already verified.
@@ -173,10 +198,7 @@ async def register_customer(
         await db.flush()
     except Exception as e:
         if "unique" in str(e).lower() or "duplicate" in str(e).lower():
-            raise HTTPException(
-                status_code=400,
-                detail="This phone number is already registered."
-            )
+            raise HTTPException(status_code=409, detail=PHONE_EXISTS_MSG)
         raise
 
     # Create wallet AND provision the Monnify virtual account immediately —

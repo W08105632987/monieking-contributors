@@ -99,6 +99,7 @@ export function ClosePage() {
           <Card>
             <p className="flex justify-between text-sm"><span>Your contribution</span><b>{formatNaira(data.balance_kobo)}</b></p>
             <p className="mt-1 flex justify-between text-sm"><span>Closing charge ({+(data.charge_bps / 100).toFixed(2)}%)</span><b>− {formatNaira(data.charge_kobo)}</b></p>
+            {!!data.sms_charge_kobo && <p className="mt-1 flex justify-between text-sm"><span>Text alert fees</span><b>− {formatNaira(data.sms_charge_kobo)}</b></p>}
             <p className="mt-1 flex justify-between border-t border-green-100 pt-1 text-base dark:border-night-500"><span className="font-bold">You receive</span><b>{formatNaira(data.you_receive_kobo)}</b></p>
             <p className="mt-2 text-xs text-green-700 dark:text-night-200">You will not share the dividend of the current year after closing.</p>
           </Card>

@@ -26,6 +26,9 @@ export interface MemberSummary {
   contribution_kobo: number; locked_kobo: number; free_kobo: number
   pool_listed: boolean; pool_offer_kobo: number; pool_whatsapp_ok: boolean; pool_note: string | null
   nin_bypassed: boolean; disqualified_this_year: boolean
+  // Officer-joined memberships and cooperative text alerts
+  joined_by_officer?: { id: string; name: string } | null
+  nin_verified?: boolean; restricted?: boolean; coop_sms_enabled?: boolean; sms_accrued_kobo?: number
   has_bank?: boolean; fee_paid?: boolean; next_of_kin?: { name: string; relationship: string; phone: string; address?: string } | null
   history?: LedgerEntry[]
 }

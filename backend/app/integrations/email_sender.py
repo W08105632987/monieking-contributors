@@ -15,7 +15,7 @@ loop must never crash because one channel is down.
 """
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.utils import formatdate, make_msgid, parseaddr
@@ -28,6 +28,49 @@ from app.core.config import settings
 logger = logging.getLogger("monieking.email")
 
 _BACKOFF_SECONDS = (0, 2, 5)          # three tries per transport
+QUOTA_KEY = "mail:quota_exhausted"     # set while the email provider says we used up our free sending allowance
+
+
+def _quota_ttl(provider_name: str) -> int:
+    """Seconds until the allowance comes back: a daily quota resets at midnight UTC, a monthly one on the 1st; unknown: an hour."""
+    now = datetime.now(timezone.utc)
+    if "daily" in provider_name:
+        nxt = (now.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1))
+        return max(int((nxt - now).total_seconds()) + 60, 300)
+    if "monthly" in provider_name:
+        nxt = (now.replace(day=1, hour=0, minute=0, second=0, microsecond=0) + timedelta(days=32)).replace(day=1)
+        return max(int((nxt - now).total_seconds()) + 60, 300)
+    return 3600
+
+
+async def _mark_quota(provider_text: str) -> None:
+    try:
+        from app.core.redis_client import get_redis
+        await get_redis().set(QUOTA_KEY, "1", ex=_quota_ttl((provider_text or "").lower()))
+        logger.warning("[email] provider says our sending quota is used up; email steps are switched off until it resets")
+    except Exception:
+        pass
+
+
+async def quota_exhausted() -> bool:
+    try:
+        from app.core.redis_client import get_redis
+        return bool(await get_redis().exists(QUOTA_KEY))
+    except Exception:
+        return False
+
+
+def transport_configured() -> bool:
+    return bool(settings.SMTP_HOST or settings.RESEND_API_KEY)
+
+
+async def email_available() -> bool:
+    """Can we send a verification email right now? False when nothing is set up, or the free allowance is used up (until it resets)."""
+    if not transport_configured():
+        return False
+    if settings.RESEND_API_KEY and not settings.SMTP_HOST and await quota_exhausted():
+        return False
+    return True
 
 
 async def _record(ok: bool, transport: str, reason: str = "") -> None:
@@ -84,6 +127,9 @@ async def _send_via_resend(to: list[str], subject: str, body: str, html: str | N
             if resp.status_code in (200, 201, 202):
                 return True, ""
             last = f"HTTP {resp.status_code}: {resp.text[:160]}"
+            if resp.status_code == 429 and "quota" in resp.text.lower():   # allowance used up: retrying only wastes time
+                await _mark_quota(resp.text)
+                break
             if resp.status_code in (400, 401, 403, 422):   # a rejected request will not succeed on retry
                 break
         except Exception as e:  # noqa: BLE001
@@ -121,7 +167,7 @@ async def send_email(*, to: list[str], subject: str, body: str, html: str | None
         return False
 
     errors: list[str] = []
-    if settings.RESEND_API_KEY:
+    if settings.RESEND_API_KEY and not (await quota_exhausted() and settings.SMTP_HOST):
         ok, why = await _send_via_resend(to, subject, body, html, automated, reply_to)
         if ok:
             await _record(True, "resend")
