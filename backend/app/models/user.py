@@ -133,6 +133,13 @@ class User(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
 
+    # Officer-managed customers. `registered_name` is the name the officer used to register the person; once the NIN is verified
+    # `full_name` becomes the NIN name (what the customer sees) and the officer keeps seeing `registered_name`.
+    # `self_login_count` counts the customer's own sign-ins; at 5 the officer can no longer edit their details (migration 080).
+    registered_name:        Mapped[str | None]      = mapped_column(Text, nullable=True)
+    self_login_count:       Mapped[int]             = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    officer_edit_locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     # True while the account uses a password MonieKing set (director reset, or registered by an officer/director):
     # the app keeps asking for a new password at every login until the person chooses their own. Migration 057.
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)

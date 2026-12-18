@@ -7,7 +7,7 @@ import { motion, AnimatePresence, type Variants } from 'framer-motion'
 import {
   Users, Wallet, ArrowUpRight, ArrowDownLeft,
   TrendingUp, UserPlus, ClipboardList,
-  Eye, EyeOff, Lock, AlertCircle, X, Copy, MapPin, Scan, BadgeDollarSign,
+  Eye, EyeOff, Lock, AlertCircle, X, Copy, MapPin, Scan, BadgeDollarSign, Landmark,
 } from 'lucide-react'
 import { FoodQrScannerModal } from '@/components/food/FoodQrScannerModal'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -398,6 +398,15 @@ export default function OfficerDashboardPage() {
                 textColor: 'text-green-900 dark:text-white',
                 border: true,
                 onClick: () => navigate('/officer/customers'),
+              },
+              {
+                icon: Landmark,
+                label: 'Cooperative',
+                sublabel: 'Join & manage customers',
+                color: 'bg-white dark:bg-night-700',
+                textColor: 'text-green-900 dark:text-white',
+                border: true,
+                onClick: () => navigate('/officer/coop'),
               },
               {
                 icon: Scan,

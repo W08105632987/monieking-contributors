@@ -38,8 +38,18 @@ async def _issue(db: AsyncSession, user: User, email: str) -> dict:
     await invalidate_user_cache(str(user.id))
     sent = await es.send_verification_code(email, code)
     if not sent:
+        from app.integrations.email_sender import email_available
+        if not await email_available():   # our free sending allowance is used up (or nothing is set up): the app hides the email step
+            return {"message": "Email verification is not available right now.", "sent": False, "unavailable": True}
         return {"message": "We saved your email but could not send the code right now. Tap Resend in a minute.", "sent": False}
     return {"message": f"We sent a 6-digit code to {email}.", "sent": True}
+
+
+@router.get("/status")
+async def email_status(_: CurrentUser):
+    """Can we send a verification email right now? The KYC screen hides the email step when this is false."""
+    from app.integrations.email_sender import email_available
+    return {"available": await email_available()}
 
 
 @router.post("/send-code")

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.coop import audit, contract, ledger, logic, rail, safety
 from app.coop.errors import CoopError
-from app.coop.models import (CoopWithdrawal, CoopGuarantee, CoopLoan, CoopLoanApproval, CoopMember, CoopMemberBank, CoopPilotMember, CoopJournal,
+from app.coop.models import (CoopSmsFee, CoopWithdrawal, CoopGuarantee, CoopLoan, CoopLoanApproval, CoopMember, CoopMemberBank, CoopPilotMember, CoopJournal,
                              CoopRequest)
 from app.coop.settings_store import Rules
 from app.models.user import User, UserRole
@@ -40,6 +40,20 @@ async def notify(db: AsyncSession, user_id, title: str, body: str, link: str = "
                                     type=NotificationType.INFO, deep_link_url=link)
     except Exception:  # pragma: no cover
         log.warning("coop notification failed", exc_info=True)
+    await _coop_text(db, user_id, body)
+
+
+async def _coop_text(db: AsyncSession, user_id, body: str) -> None:
+    """A text message too, for a member who switched cooperative alerts on. Never raises."""
+    try:
+        async with db.begin_nested():
+            m = (await db.execute(select(CoopMember).where(CoopMember.user_id == user_id))).scalars().first()
+            if m is None or not m.coop_sms_enabled:
+                return
+            from app.coop import sms
+            await sms.send(db, m, body)
+    except Exception:  # pragma: no cover
+        log.warning("coop sms failed", exc_info=True)
 
 
 # Customers, officers and service workers may join the cooperative (loans and guaranteeing stay customer-only).
@@ -54,7 +68,10 @@ async def has_access(db: AsyncSession, rules: Rules, user: User) -> bool:
         return user.role in COOP_ROLES
     if user.role not in COOP_ROLES:
         return False
-    return (await db.get(CoopPilotMember, user.id)) is not None
+    if (await db.get(CoopPilotMember, user.id)) is not None:
+        return True
+    # A customer an officer joined is not on the pilot list and does not need to be.
+    return (await db.execute(select(CoopMember.id).where(CoopMember.user_id == user.id, CoopMember.joined_by_officer_id.is_not(None)))).first() is not None
 
 
 async def member_of(db: AsyncSession, user: User) -> Optional[CoopMember]:
@@ -74,13 +91,26 @@ async def require_member(db: AsyncSession, user: User) -> CoopMember:
     return m
 
 
+# ── officer-joined members who have not verified their NIN ───────────────
+def is_restricted(m: CoopMember, user: User) -> bool:
+    """An officer-joined member whose NIN is not verified can only pay money in. No withdrawals, loans, guaranteeing or being guaranteed."""
+    return m.joined_by_officer_id is not None and not user.nin_linked
+
+
+async def require_verified(db: AsyncSession, m: CoopMember, what: str) -> None:
+    u = await db.get(User, m.user_id)
+    if u is not None and is_restricted(m, u):
+        raise CoopError(f"{what} is not available until the NIN is verified. Until then the only thing that works is paying money in.", 403, "nin_unverified")
+
+
 # ── membership ────────────────────────────────────────────────────────────
-async def join(db: AsyncSession, rules: Rules, user: User, amount: int, nin_bypass: bool) -> CoopMember:
+async def join(db: AsyncSession, rules: Rules, user: User, amount: int, nin_bypass: bool, *, officer: User | None = None) -> CoopMember:
+    """`officer`: an officer joining a customer she manages. The customer is the member; the money comes out of the officer's wallet."""
     existing = await member_of(db, user)
     if existing is not None and existing.status == "closing":
         raise CoopError("Your membership is being closed and your balance is waiting to be paid. You can rejoin once that is done.", 409, "closing")
     if existing is not None and existing.status != "closed":
-        raise CoopError("You are already a member", 409, "already_member")
+        raise CoopError("You are already a member" if officer is None else "This customer is already a member", 409, "already_member")
     if amount < int(rules.get("registration_min_kobo")):
         raise CoopError(f"The minimum to join is {naira(int(rules.get('registration_min_kobo')))}")
     fee = int(rules.get("membership_fee_kobo")) if rules.get("membership_fee_timing") == "on_join" else 0
@@ -90,38 +120,48 @@ async def join(db: AsyncSession, rules: Rules, user: User, amount: int, nin_bypa
     bypass = False
     if rules.get("nin_required") and not user.nin_linked:
         if not nin_bypass:
-            raise CoopError("Your NIN must be linked before you can join", 409, "nin_required")
-        bypass = True  # preview only: recorded on the member so directors can see it
+            raise CoopError("Your NIN must be linked before you can join" if officer is None else "This customer's NIN is not verified yet", 409, "nin_required")
+        bypass = True  # officer path ("skip for now") or preview: recorded on the member so directors can see it
     if existing is not None:
         # A person whose membership was closed and paid out comes back to the same record (one record per person), as a fresh start.
         m = existing
         m.status, m.closed_at, m.pool_listed, m.fee_paid_at, m.disqualified_year, m.nin_bypassed = "active", None, False, None, None, bypass
         m.registered_at = rules.now()
+        m.joined_by_officer_id = officer.id if officer is not None else None
         ref_key = f"join:{m.id}:{uuid.uuid4().hex[:8]}"
         await db.flush()
     else:
         n = (await db.execute(text("SELECT nextval('coop_card_seq')"))).scalar_one()
-        m = CoopMember(user_id=user.id, card_no=f"MK-C {n:04d} {(n * 7 + 13) % 100:02d}", nin_bypassed=bypass)
+        m = CoopMember(user_id=user.id, card_no=f"MK-C {n:04d} {(n * 7 + 13) % 100:02d}", nin_bypassed=bypass,
+                       joined_by_officer_id=officer.id if officer is not None else None)
         db.add(m)
         await db.flush()
         ref_key = f"join:{m.id}"
-    await rail.debit_member(db, rules, user.id, amount, ref_key, "joining payment")
+    actor = officer.id if officer is not None else user.id
+    await rail.debit_member(db, rules, user.id, amount, ref_key, "joining payment" if officer is None else f"joining payment for {user.registered_name or user.full_name}",
+                            payer_id=officer.id if officer is not None else None)
     await ledger.post(db, rules, member_id=m.id, ledger="contribution", entry_type="registration",
-                      delta=amount, reference=ref_key, actor=user.id, note="Registration" if existing is None else "Registration (rejoined)")
+                      delta=amount, reference=ref_key, actor=actor,
+                      note=("Registration" if existing is None else "Registration (rejoined)") + (" (paid in by officer)" if officer is not None else ""))
     if fee:
-        await take_membership_fee(db, rules, m, fee, user.id)
-    await audit.record(db, "member", m.id, "joined" if existing is None else "rejoined", user.id, {"amount": amount, "nin_bypassed": bypass})
+        await take_membership_fee(db, rules, m, fee, actor)
+    await audit.record(db, "member", m.id, "joined" if existing is None else "rejoined", actor,
+                       {"amount": amount, "nin_bypassed": bypass, **({"by_officer": str(officer.id)} if officer is not None else {})})
+    await notify(db, user.id, "Welcome to the cooperative", f"You joined the cooperative with {naira(amount)}." + (" Your officer paid it in for you." if officer is not None else ""))
     return m
 
 
-async def contribute(db: AsyncSession, rules: Rules, m: CoopMember, amount: int, actor) -> None:
+async def contribute(db: AsyncSession, rules: Rules, m: CoopMember, amount: int, actor, *, officer: User | None = None) -> None:
     if amount <= 0 or amount > 10_000_000_000:
         raise CoopError("Enter a valid amount")
     await safety.check_pilot_cap(db, rules, amount)
     ref = uuid.uuid4()
-    await rail.debit_member(db, rules, m.user_id, amount, f"contrib:{ref}", "contribution")
+    await rail.debit_member(db, rules, m.user_id, amount, f"contrib:{ref}", "contribution" if officer is None else "contribution paid in by officer",
+                            payer_id=officer.id if officer is not None else None)
     await ledger.post(db, rules, member_id=m.id, ledger="contribution", entry_type="contribution",
-                      delta=amount, reference=f"contrib:{ref}", actor=actor, note="Top-up")
+                      delta=amount, reference=f"contrib:{ref}", actor=actor, note="Top-up" if officer is None else "Top-up (paid in by officer)")
+    bal = await ledger.balance(db, m.id, "contribution")
+    await notify(db, m.user_id, "Contribution received", f"{naira(amount)} was added to your cooperative contribution. Balance: {naira(bal)}.")
 
 
 async def owing_loans(db: AsyncSession, member_id) -> list[CoopLoan]:
@@ -145,9 +185,23 @@ async def withdraw_limit(db: AsyncSession, rules: Rules, m: CoopMember) -> dict:
     return {"free_kobo": free, "limit_kobo": max(limit, 0), "reason": reason, "mode": mode}
 
 
+def sms_part(m: CoopMember, payable: int) -> int:
+    """Cooperative text-alert fees waiting on this member, taken off a payout. Always leaves at least 1 kobo to pay out."""
+    return max(min(int(m.sms_accrued_kobo or 0), payable - 1), 0)
+
+
+async def _take_sms(db: AsyncSession, rules: Rules, m: CoopMember, amount: int, ref: str) -> None:
+    if amount <= 0:
+        return
+    m.sms_accrued_kobo = int(m.sms_accrued_kobo or 0) - amount
+    db.add(CoopSmsFee(member_id=m.id, delta_kobo=amount, reference=f"smsfee:{ref}"[:120], is_test=not rules.get("coop_live_funds")))
+    await db.flush()
+
+
 async def withdraw_preview(db: AsyncSession, rules: Rules, m: CoopMember, amount: int) -> dict:
     if amount <= 0:
         raise CoopError("Enter a valid amount")
+    await require_verified(db, m, "Withdrawing")
     wl = await withdraw_limit(db, rules, m)
     free = wl["free_kobo"]
     if amount > free:
@@ -156,7 +210,8 @@ async def withdraw_preview(db: AsyncSession, rules: Rules, m: CoopMember, amount
         raise CoopError(wl["reason"] or "That amount is not available to withdraw", 409, "loan_block")
     bps = int(rules.get("early_withdrawal_bps"))
     charge = amount * bps // 10000
-    return {"amount_kobo": amount, "charge_kobo": charge, "you_receive_kobo": amount - charge, "charge_bps": bps,
+    sms = sms_part(m, amount - charge)
+    return {"amount_kobo": amount, "charge_kobo": charge, "sms_charge_kobo": sms, "you_receive_kobo": amount - charge - sms, "charge_bps": bps,
             "loses_dividend": charge > 0, "free_kobo": free, "limit_kobo": wl["limit_kobo"]}
 
 
@@ -169,6 +224,7 @@ async def withdraw(db: AsyncSession, rules: Rules, m: CoopMember, amount: int, a
         await ledger.post(db, rules, member_id=None, ledger="pool_withdrawal", entry_type="withdrawal_charge",
                           delta=pv["charge_kobo"], reference=f"wdc:{ref}", actor=actor, note=f"Early withdrawal charge from {m.card_no}")
         m.disqualified_year = logic.accounting_year(rules.today())
+    await _take_sms(db, rules, m, pv["sms_charge_kobo"], f"wd:{ref}")
     await rail.credit_member(db, rules, m.user_id, pv["you_receive_kobo"], f"wd:{ref}", "withdrawal", actor)
     await audit.record(db, "member", m.id, "withdrawal", actor, pv)
     return pv
@@ -191,7 +247,7 @@ async def request_withdrawal(db: AsyncSession, rules: Rules, m: CoopMember, amou
         raise CoopError("Add your bank account first, so we know where to send the money.", 409, "no_bank")
     pv = await withdraw_preview(db, rules, m, amount)
     w = CoopWithdrawal(member_id=m.id, amount_kobo=amount, charge_kobo=pv["charge_kobo"], net_kobo=pv["you_receive_kobo"],
-                       charge_bps=pv["charge_bps"], status="pending", payout_account=_bank_snapshot(b))
+                       charge_bps=pv["charge_bps"], status="pending", payout_account=_bank_snapshot(b), sms_charge_kobo=pv["sms_charge_kobo"])
     if not b.name_match and rules.get("payout_name_match") == "hold":
         w.hold_reason = "The bank account name does not match the member's name. A director must clear it."
     db.add(w)
@@ -200,6 +256,7 @@ async def request_withdrawal(db: AsyncSession, rules: Rules, m: CoopMember, amou
                       reference=f"wdr:{w.id}", actor=actor, note="Withdrawal requested")
     await ledger.post(db, rules, member_id=m.id, ledger="withdrawal_pending", entry_type="withdrawal_hold", delta=amount,
                       reference=f"wdh:{w.id}", actor=actor, note="Held until a director pays it")
+    await _take_sms(db, rules, m, pv["sms_charge_kobo"], f"wdr:{w.id}")
     await audit.record(db, "withdrawal", w.id, "requested", actor, pv)
     u = await db.get(User, m.user_id)
     await notify_directors(db, rules, "Withdrawal to pay",
@@ -249,6 +306,10 @@ async def _return_withdrawal(db: AsyncSession, rules: Rules, w: CoopWithdrawal, 
                       reference=f"wdr-:{w.id}", actor=actor, note=note)
     await ledger.post(db, rules, member_id=m.id, ledger="contribution", entry_type="withdrawal_returned", delta=w.amount_kobo,
                       reference=f"wdb:{w.id}", actor=actor, note=note)
+    if int(w.sms_charge_kobo or 0) > 0:   # the text-alert fees taken with it go back on the member's tab
+        m.sms_accrued_kobo = int(m.sms_accrued_kobo or 0) + int(w.sms_charge_kobo)
+        db.add(CoopSmsFee(member_id=m.id, delta_kobo=-int(w.sms_charge_kobo), reference=f"smsfee-:{w.id}"[:120], is_test=not rules.get("coop_live_funds")))
+        await db.flush()
 
 
 async def reject_withdrawal(db: AsyncSession, rules: Rules, wid, director: User, reason: str) -> CoopWithdrawal:
@@ -315,7 +376,8 @@ async def close_preview(db: AsyncSession, rules: Rules, m: CoopMember) -> dict:
         blockers.append("A request about your membership is still waiting for the directors.")
     bps = int(rules.get("closure_charge_bps"))
     charge = bal * bps // 10000
-    return {"balance_kobo": bal, "charge_bps": bps, "charge_kobo": charge, "you_receive_kobo": bal - charge,
+    sms = sms_part(m, bal - charge)
+    return {"balance_kobo": bal, "charge_bps": bps, "charge_kobo": charge, "sms_charge_kobo": sms, "you_receive_kobo": bal - charge - sms,
             "can_close": not blockers, "blockers": blockers, "charge_goes_to": rules.get("closure_charge_destination")}
 
 
@@ -326,6 +388,7 @@ def is_closure(w: CoopWithdrawal) -> bool:
 async def close_membership(db: AsyncSession, rules: Rules, m: CoopMember, actor) -> dict:
     """Closing always leaves a visible payout record. In director-payout mode the balance is held and the membership shows as
     'closing' until a director pays (then it closes) or rejects (then it reopens); otherwise the payout is made at once and recorded as paid."""
+    await require_verified(db, m, "Closing the membership")
     pv = await close_preview(db, rules, m)
     if not pv["can_close"]:
         raise CoopError(" ".join(pv["blockers"]), 409, "cannot_close")
@@ -337,7 +400,7 @@ async def close_membership(db: AsyncSession, rules: Rules, m: CoopMember, actor)
             raise CoopError("Add your bank account first, so we know where to send your balance.", 409, "no_bank")
         snap = {**_bank_snapshot(b), "purpose": "closure"}
         w = CoopWithdrawal(member_id=m.id, amount_kobo=bal, charge_kobo=pv["charge_kobo"], net_kobo=pv["you_receive_kobo"],
-                           charge_bps=pv["charge_bps"], status="pending", payout_account=snap)
+                           charge_bps=pv["charge_bps"], status="pending", payout_account=snap, sms_charge_kobo=pv["sms_charge_kobo"])
         if not b.name_match and rules.get("payout_name_match") == "hold":
             w.hold_reason = "The bank account name does not match the member's name. A director must clear it."
         db.add(w)
@@ -347,6 +410,7 @@ async def close_membership(db: AsyncSession, rules: Rules, m: CoopMember, actor)
         await ledger.post(db, rules, member_id=m.id, ledger="withdrawal_pending", entry_type="withdrawal_hold", delta=bal,
                           reference=f"wdh:{w.id}", actor=actor, note="Held until a director pays it")
         m.status, m.pool_listed = "closing", False
+        await _take_sms(db, rules, m, pv["sms_charge_kobo"], f"wdr:{w.id}")
         await audit.record(db, "member", m.id, "membership_closing", actor, pv)
         u = await db.get(User, m.user_id)
         await notify_directors(db, rules, "Closing payout to send",
@@ -360,6 +424,7 @@ async def close_membership(db: AsyncSession, rules: Rules, m: CoopMember, actor)
             dest = pv["charge_goes_to"]
             await ledger.post(db, rules, member_id=None, ledger=dest, entry_type="closure_charge", delta=pv["charge_kobo"],
                               reference=f"closec:{ref}", actor=actor, note=f"Closing charge from {m.card_no}")
+        await _take_sms(db, rules, m, pv["sms_charge_kobo"], f"close:{ref}")
         await rail.credit_member(db, rules, m.user_id, pv["you_receive_kobo"], f"close:{ref}", "membership closed", actor)
         db.add(CoopWithdrawal(member_id=m.id, amount_kobo=bal, charge_kobo=pv["charge_kobo"], net_kobo=pv["you_receive_kobo"], charge_bps=pv["charge_bps"],
                               status="paid", payout_account={"purpose": "closure", "bank_name": "MonieKing wallet"}, reference=f"close:{ref}"[:120],
@@ -436,6 +501,8 @@ def instalment_preview(principal: int, term: int, rate_bps: int, start) -> dict:
 async def create_loan(db: AsyncSession, rules: Rules, m: CoopMember, user: User, amount: int, term: int, purpose: str | None) -> CoopLoan:
     if user.role != UserRole.CUSTOMER:
         raise CoopError("Directors and officers cannot borrow", 403)
+    if is_restricted(m, user):
+        raise CoopError("A loan is not available until the NIN is verified. Until then the only thing that works is paying money in.", 403, "nin_unverified")
     await sweep(db, rules)
     if (await db.execute(select(func.count()).select_from(CoopLoan).where(CoopLoan.member_id == m.id, CoopLoan.status == "written_off"))).scalar_one():
         raise CoopError("A loan of yours was written off, so new loans are not available", 403, "written_off")
@@ -502,6 +569,8 @@ async def invite(db: AsyncSession, rules: Rules, loan: CoopLoan, borrower_user: 
     gu = await db.get(User, guarantor.user_id)
     if gu.role != UserRole.CUSTOMER:
         raise CoopError("That member cannot guarantee", 409)
+    if is_restricted(guarantor, gu):
+        raise CoopError("That member cannot guarantee yet", 409)
     existing = (await db.execute(select(CoopGuarantee).where(CoopGuarantee.loan_id == loan.id, CoopGuarantee.guarantor_id == guarantor.id))).scalars().first()
     if existing and existing.status in ("invited", "viewed", "signed"):
         raise CoopError("That guarantor is already invited", 409)
@@ -580,6 +649,8 @@ async def sign(db: AsyncSession, rules: Rules, g: CoopGuarantee, user: User, tic
     gm = await db.get(CoopMember, g.guarantor_id)
     if gm.user_id != user.id:
         raise CoopError("Not found", 404)
+    if is_restricted(gm, user):
+        raise CoopError("Guaranteeing is not available until the NIN is verified.", 403, "nin_unverified")
     if g.status not in LIVE_INVITE:
         raise CoopError("This request is no longer open", 409)
     loan = (await db.execute(select(CoopLoan).where(CoopLoan.id == g.loan_id).with_for_update())).scalars().one()
@@ -849,7 +920,8 @@ def allowed_sources(loan: CoopLoan) -> list[str]:
     return {"contribution_auto": ["contribution"], "wallet_manual": ["wallet"], "member_choice": ["contribution", "wallet"]}.get(loan.repay_source, ["contribution"])
 
 
-async def _apply_repayment(db: AsyncSession, rules: Rules, loan: CoopLoan, m: CoopMember, amount: int, source: str, actor, rid: str, note: str) -> dict:
+async def _apply_repayment(db: AsyncSession, rules: Rules, loan: CoopLoan, m: CoopMember, amount: int, source: str, actor, rid: str, note: str,
+                           payer_id=None) -> dict:
     await db.flush()
     pos = position(loan, rules.today())
     a = logic.allocate_payment(amount, pos["charges_due_kobo"], pos["interest_due_kobo"], pos["principal_due_kobo"])
@@ -859,7 +931,7 @@ async def _apply_repayment(db: AsyncSession, rules: Rules, loan: CoopLoan, m: Co
         await ledger.post(db, rules, member_id=m.id, ledger="contribution", entry_type="loan_repayment", delta=-amount,
                           reference=f"loanrep:{rid}", loan_id=loan.id, actor=actor, note=f"{note} ({loan.loan_no})")
     else:
-        await rail.debit_member(db, rules, m.user_id, amount, f"repay:{rid}", f"repayment of {loan.loan_no}")
+        await rail.debit_member(db, rules, m.user_id, amount, f"repay:{rid}", f"repayment of {loan.loan_no}", payer_id=payer_id)
     for part, key in (("charges", "repay_charge"), ("interest", "repay_interest"), ("principal", "repay_principal")):
         if a[part] > 0:
             await ledger.post(db, rules, member_id=m.id, ledger="loan_repaid", entry_type=key, delta=a[part],
@@ -919,7 +991,7 @@ async def close_repaid(db: AsyncSession, rules: Rules, loan: CoopLoan) -> None:
         await notify(db, gm.user_id, "Guarantee released", f"{loan.loan_no} was fully repaid. Your {naira(g.amount_kobo)} is free again.", "/coop")
 
 
-async def repay(db: AsyncSession, rules: Rules, loan_id, user: User, amount: int, source: str | None = None) -> dict:
+async def repay(db: AsyncSession, rules: Rules, loan_id, user: User, amount: int, source: str | None = None, *, officer: User | None = None) -> dict:
     loan = (await db.execute(select(CoopLoan).where(CoopLoan.id == loan_id).with_for_update())).scalars().first()
     m = await member_of(db, user)
     if not loan or not m or loan.member_id != m.id:
@@ -939,7 +1011,8 @@ async def repay(db: AsyncSession, rules: Rules, loan_id, user: User, amount: int
         free = await ledger.free_funds(db, m.id)
         if amount > free:
             raise CoopError(f"Your free contribution balance is {naira(free)}. Money locked behind guarantees you gave is never used.", 409, "insufficient_free")
-    return await _apply_repayment(db, rules, loan, m, amount, src, user.id, str(uuid.uuid4()), "Repayment")
+    return await _apply_repayment(db, rules, loan, m, amount, src, (officer or user).id, str(uuid.uuid4()), "Repayment",
+                                  payer_id=officer.id if officer is not None else None)
 
 
 async def auto_deduct(db: AsyncSession, rules: Rules, today=None) -> dict:

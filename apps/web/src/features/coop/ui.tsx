@@ -144,6 +144,9 @@ export function loanTone(status: string): { tone: Tone; label: string } {
   switch (status) {
     case 'seeking_guarantors': return { tone: 'amber', label: 'Finding guarantors' }
     case 'awaiting_approval': return { tone: 'blue', label: 'With the directors' }
+    case 'awaiting_acceptance': return { tone: 'amber', label: 'Offer waiting' }
+    case 'awaiting_payout': return { tone: 'blue', label: 'Being paid out' }
+    case 'awaiting_final_release': return { tone: 'blue', label: 'Final release' }
     case 'repaying': return { tone: 'green', label: 'Repaying' }
     case 'repaid': return { tone: 'green', label: 'Repaid' }
     case 'rejected': return { tone: 'red', label: 'Not approved' }

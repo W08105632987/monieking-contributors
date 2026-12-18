@@ -41,6 +41,15 @@ export const api = axios.create({
   withCredentials: true,
 })
 
+// ── No connection at all: fail at once, with the plain "No internet connection" message ──
+// (instead of hanging for the full timeout and then showing whatever the browser reports).
+api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && !(config as { _allowOffline?: boolean })._allowOffline) {
+    return Promise.reject(new AxiosError('No internet connection', AxiosError.ERR_NETWORK, config))
+  }
+  return config
+})
+
 // ── Idempotency key on mutating requests ───────────────────────────
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   // Tells the server this request comes from the Google Play app (staff accounts are refused there, see /auth/login).
@@ -76,14 +85,16 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 // and the backend is the only thing that can tell us whether it's
 // still valid. A 401 on /auth/refresh itself means the refresh cookie
 // is gone/expired too — that's a real logout, not a timing issue.
-let refreshInFlight: Promise<boolean> | null = null
+let refreshInFlight: Promise<boolean | 'offline'> | null = null
 let redirectingToLogin = false
 
-async function tryRefresh(): Promise<boolean> {
+// 'offline' = we could not even reach the server to ask. That is NOT the same as "the session is over": the person
+// must not be signed out just because the connection dropped for a moment.
+async function tryRefresh(): Promise<boolean | 'offline'> {
   if (!refreshInFlight) {
     refreshInFlight = api.post('/auth/refresh')
-      .then(() => true)
-      .catch(() => false)
+      .then((): boolean | 'offline' => true)
+      .catch((e: AxiosError): boolean | 'offline' => (e?.response ? false : 'offline'))
       .finally(() => { refreshInFlight = null })
   }
   return refreshInFlight
@@ -95,7 +106,9 @@ api.interceptors.response.use(
     return res
   },
   async (error: AxiosError<ApiError>) => {
-    if (error.code === 'ERR_NETWORK' || (!error.response && error.code !== 'ECONNABORTED')) {
+    // "Server unreachable" is only a finding when the phone itself says it is online. With no connection the app just
+    // says so (see ConnectionBanner) and keeps showing what it has.
+    if ((error.code === 'ERR_NETWORK' || (!error.response && error.code !== 'ECONNABORTED')) && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
       useServerHealthStore.getState().setDown(true)
     }
 
@@ -126,6 +139,7 @@ api.interceptors.response.use(
     ) {
       original._retried = true
       const refreshed = await tryRefresh()
+      if (refreshed === 'offline') return Promise.reject(error)   // connection dropped mid-way: keep them signed in
       if (refreshed) return api(original)
       // Used to be `window.location.href = '/auth/login'` here — a hard
       // full-page reload. That rebooted the ENTIRE app from scratch

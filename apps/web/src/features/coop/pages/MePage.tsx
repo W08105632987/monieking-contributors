@@ -7,6 +7,7 @@ import { Card, CoopPage, Pill, SectionTitle, Skel, Stat, pctText } from '../ui'
 import { ReliabilityBadge, TopUpSheet, WithdrawSheet } from '../parts'
 import { EntryDetailSheet, EntryRow, ViewAll } from '../lists'
 import type { LedgerEntry } from '../api'
+import { AlertsCard, NinNotice } from '../alerts'
 
 export default function MePage() {
   const nav = useNavigate()
@@ -19,6 +20,7 @@ export default function MePage() {
   const r = s.rules
   return (
     <CoopPage title="Me" subtitle={m.card_no}>
+      <NinNotice m={m} />
       <Card>
         <div className="flex items-start justify-between"><Stat label="Total contribution" value={formatNaira(m.contribution_kobo)} />
           <ReliabilityBadge pct={m.reliability_pct} has={m.has_history} /></div>
@@ -30,6 +32,8 @@ export default function MePage() {
         {m.disqualified_this_year && <p className="mt-3 text-xs font-semibold text-amber-700 dark:text-amber-300">You withdrew early this year, so you will not share this year's dividend.</p>}
         {m.nin_bypassed && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Test note: you joined without a linked NIN.</p>}
       </Card>
+
+      <div className="mt-3"><AlertsCard /></div>
 
       <SectionTitle>My account</SectionTitle>
       <div className="space-y-2">

@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest'
-import { friendlyError, looksTechnical, safeText, GENERIC_ERROR, UNAVAILABLE_ERROR, NETWORK_ERROR, INVALID_INPUT_ERROR } from './errorText'
+import { describe, it, expect, vi } from 'vitest'
+import { friendlyError, looksTechnical, safeText, GENERIC_ERROR, UNAVAILABLE_ERROR, NETWORK_ERROR, SLOW_ERROR, SESSION_ERROR, INVALID_INPUT_ERROR } from './errorText'
 import { getErrorMessage } from './api'
 
 const http = (status: number, data: unknown) => ({ isAxiosError: true, message: 'Request failed with status code ' + status, response: { status, data } })
@@ -59,5 +59,23 @@ describe('friendlyError', () => {
   it('getErrorMessage delegates', () => {
     expect(getErrorMessage(http(503, { detail: 'provider down (HTTP 503)' }))).toBe(UNAVAILABLE_ERROR)
     expect(getErrorMessage(http(500, {}), 'Custom')).toBe(UNAVAILABLE_ERROR)
+  })
+
+  it('says "No internet connection" in one short line, and keeps the weak-connection message short too', () => {
+    expect(NETWORK_ERROR).toBe('No internet connection. Check it and try again.')
+    expect(SLOW_ERROR.length).toBeLessThan(60)
+    expect(friendlyError({ isAxiosError: true, code: 'ECONNABORTED', message: 'timeout of 20000ms exceeded' })).toBe(SLOW_ERROR)
+  })
+
+  it('turns the server\'s "Not authenticated" into plain words instead of showing it', () => {
+    expect(friendlyError({ response: { status: 403, data: { detail: 'Not authenticated' } } })).toBe(SESSION_ERROR)
+    expect(friendlyError({ response: { status: 401, data: { detail: 'Could not validate credentials' } } })).toBe(SESSION_ERROR)
+  })
+
+  it('reports no internet when the phone is offline, whatever the error was', () => {
+    vi.stubGlobal('navigator', { onLine: false })
+    expect(friendlyError({ isAxiosError: true, code: 'ERR_NETWORK', message: 'Network Error' })).toBe(NETWORK_ERROR)
+    expect(friendlyError(new Error('Failed to fetch'))).toBe(NETWORK_ERROR)
+    vi.unstubAllGlobals()
   })
 })

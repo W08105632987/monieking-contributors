@@ -98,10 +98,27 @@ export default function RegisterPage() {
     4: ['password', 'confirm_password'],
   }
 
+  // Set when the phone number already belongs to an account. Shown under the phone field on the first screen.
+  const [phoneTaken, setPhoneTaken] = useState('')
+  const [checkingPhone, setCheckingPhone] = useState(false)
+
   const handleNext = async () => {
     if (step === 2 && !resolvedName) { toast.error(lookupError || 'Choose your bank and enter your account number so we can verify it'); return }
     const valid = await trigger(stepFields[step])
     if (!valid) return
+    if (step === 1) {
+      // Ask the server right now, so someone who already has an account (or was registered by a zonal officer) hears it here,
+      // not after filling in four screens.
+      setCheckingPhone(true); setPhoneTaken('')
+      try {
+        await api.post('/auth/check-phone', { phone_number: getValues('phone_number').replace(/\s+/g, '') })
+      } catch (e: any) {
+        if (e?.response?.status === 409) { setPhoneTaken(friendlyError(e, 'This phone number already exists.')); setCheckingPhone(false); return }
+        // No internet / server slow: say so simply and stay on this screen (the final step re-checks anyway).
+        toast.error(friendlyError(e)); setCheckingPhone(false); return
+      }
+      setCheckingPhone(false)
+    }
     if (step === 1 && confirmedName !== getValues('full_name').trim().replace(/\s+/g, ' ')) {
       setNameAck(false); setShowNameConfirm(true); return   // must confirm the legal name before moving on
     }
@@ -181,13 +198,9 @@ export default function RegisterPage() {
           accepted_terms:      true,
         }, { headers: authHeaders })
       } catch (apiErr: any) {
-        const rawDetail = apiErr?.response?.data?.detail
-        const alreadyRegistered = typeof rawDetail === 'string' && rawDetail.toLowerCase().includes('already registered')
-        const msg = friendlyError(apiErr, 'Registration failed. Please try again.')
-        // If backend says already registered, just continue — user may be retrying
-        if (!alreadyRegistered) {
-          throw new Error(msg)
-        }
+        // The server now returns the same account when this is a retry of a sign-up that already went through, so any
+        // error here is real: say exactly what it is (already under a zonal officer, phone already exists, no internet...).
+        throw new Error(friendlyError(apiErr, 'Registration failed. Please try again.'))
       }
 
       // Step 4 — Fetch profile and set in store
@@ -278,10 +291,12 @@ export default function RegisterPage() {
                 <div className="relative">
                   <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-green-400" />
                   <input type="tel" placeholder="e.g. 08012345678"
-                    className="input pl-10" {...register('phone_number')} />
+                    className="input pl-10" {...register('phone_number', { onChange: () => setPhoneTaken('') })} />
                 </div>
                 {errors.phone_number && <p className="input-error">{errors.phone_number.message}</p>}
-                <p className="text-xs text-green-500 mt-1">This will be your login username</p>
+                {phoneTaken
+                  ? <p role="alert" className="mt-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm font-semibold leading-snug text-amber-900">{phoneTaken}</p>
+                  : <p className="text-xs text-green-500 mt-1">This will be your login username</p>}
               </div>
 
               <div>
@@ -447,7 +462,7 @@ export default function RegisterPage() {
 
             {step < STEPS.length ? (
               <Button type="button" variant="primary" size="md"
-                onClick={handleNext} className="flex-1">
+                loading={checkingPhone} onClick={handleNext} className="flex-1">
                 Next <ChevronRight className="w-4 h-4" />
               </Button>
             ) : (

@@ -331,9 +331,10 @@ async def service_rows(db: AsyncSession, start: datetime, end: datetime, rates: 
     # SMS
     n_sms_rev, rev_w = await _one(db, "SELECT COALESCE(SUM(amount_kobo),0), 0 FROM wallet_transactions WHERE category = 'sms_fee' AND type = 'debit' AND created_at >= :s AND created_at < :e", **P)
     (rev_wd,) = await _one(db, "SELECT COALESCE(SUM(sms_charge_kobo),0) FROM withdrawals WHERE status = 'paid' AND processed_at >= :s AND processed_at < :e", **P)
+    (rev_coop,) = await _one(db, "SELECT COALESCE(SUM(delta_kobo),0) FROM coop_sms_fees WHERE NOT is_test AND created_at >= :s AND created_at < :e", **P)
     c, units, un = await _priced(db, rates, "termii.sms", start, end, "provider_usage", "created_at", "rate_key = 'termii.sms' AND ok", None, "quantity")
-    rows.append(_row("sms", "SMS alerts", "SMS", int(n_sms_rev) + int(rev_wd), c, units, 0, "rate", un, ["termii.sms"],
-                     "Revenue = SMS fees taken from wallets and withdrawals. Cost counts only messages sent after this feature went live."))
+    rows.append(_row("sms", "SMS alerts", "SMS", int(n_sms_rev) + int(rev_wd) + int(rev_coop), c, units, 0, "rate", un, ["termii.sms"],
+                     "Revenue = SMS fees taken from wallets, withdrawals and cooperative payouts. Cost counts only messages sent after this feature went live."))
 
     # Bills, one row per category. Monnify does NOT charge us for airtime, data or bills: we EARN from them.
     # Profit on a completed payment = our markup (what the customer paid above the face value, set on the Prices & profit
@@ -560,11 +561,12 @@ async def service_rows_multi(db: AsyncSession, windows: list[Window], rates: dic
         out[i].append(_row("withdrawals", "Withdrawal charges", "Withdrawals", rev, c, n, vol, "rate" if (rates.get("payout.transfer") or n == 0) else "missing", un, ["payout.transfer"]))
 
     sms_rev = await _one_multi(db, windows, "created_at", "COALESCE(SUM(amount_kobo),0)", "wallet_transactions", "category = 'sms_fee' AND type = 'debit'")
+    coop_sms = await _one_multi(db, windows, "created_at", "COALESCE(SUM(delta_kobo),0)", "coop_sms_fees", "NOT is_test")
     sms_p = await _priced_multi(db, rates, "termii.sms", windows, "provider_usage", "created_at", "rate_key = 'termii.sms' AND ok", None, "quantity")
     for i in range(W):
         c, units, un = sms_p[i]
-        out[i].append(_row("sms", "SMS alerts", "SMS", int(sms_rev[i][0]) + int(wd[i][3]), c, units, 0, "rate", un, ["termii.sms"],
-                           "Revenue = SMS fees taken from wallets and withdrawals. Cost counts only messages sent after this feature went live."))
+        out[i].append(_row("sms", "SMS alerts", "SMS", int(sms_rev[i][0]) + int(wd[i][3]) + int(coop_sms[i][0]), c, units, 0, "rate", un, ["termii.sms"],
+                           "Revenue = SMS fees taken from wallets, withdrawals and cooperative payouts. Cost counts only messages sent after this feature went live."))
 
     # Bills: we EARN from them (our markup + the commission Monnify pays us); cost is zero. Mirrors service_rows().
     for cat, label in (("airtime", "Airtime"), ("data", "Data"), ("electricity", "Electricity"), ("cable_tv", "Cable TV"), ("education", "Education")):
@@ -820,6 +822,8 @@ _TRAIL: dict[tuple[str, str], tuple[str, str, str | None]] = {
     ("debit", "mg_subscription"):        ("MonieKing Groups: Premium subscriptions", "group_revenue", None),
     ("debit", "coop"):                   ("Cooperative module", "separate_ledger", None),
     ("credit", "coop"):                  ("Cooperative module", "separate_ledger", None),
+    ("debit", "coop_officer"):           ("Cooperative: paid in by officers for their customers (officer wallets)", "separate_ledger", None),
+    ("credit", "coop_officer"):          ("Cooperative: officer payments returned to officer wallets", "separate_ledger", None),
 }
 _TREATMENT_TEXT = {
     "revenue": "Counted as revenue.",

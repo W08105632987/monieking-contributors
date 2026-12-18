@@ -3,6 +3,8 @@
  * Dynamic imports fire in the background (un-awaited, non-blocking) so that
  * subsequent tab taps hit pre-cached chunks, eliminating Suspense fallbacks.
  */
+/** A preload that fails (no data) is harmless: the page is fetched again, with retry, when it is actually opened. */
+const noop = () => undefined
 const preloadedRoles = new Set<string>()
 
 export function preloadRoleRoutes(role: string) {
@@ -11,33 +13,33 @@ export function preloadRoleRoutes(role: string) {
 
   switch (role) {
     case 'customer':
-      import('@/pages/customer/DashboardPage')
-      import('@/pages/customer/CardsPage')
-      import('@/pages/customer/WalletPage')
-      import('@/pages/customer/ServicesPage')
-      import('@/pages/customer/ProfilePage')
+      import('@/pages/customer/DashboardPage').catch(noop)
+      import('@/pages/customer/CardsPage').catch(noop)
+      import('@/pages/customer/WalletPage').catch(noop)
+      import('@/pages/customer/ServicesPage').catch(noop)
+      import('@/pages/customer/ProfilePage').catch(noop)
       break
     case 'officer':
-      import('@/pages/officer/DashboardPage')
-      import('@/pages/officer/CustomersPage')
-      import('@/pages/officer/WalletPage')
-      import('@/pages/officer/NotificationsPage')
-      import('@/pages/officer/ProfilePage')
+      import('@/pages/officer/DashboardPage').catch(noop)
+      import('@/pages/officer/CustomersPage').catch(noop)
+      import('@/pages/officer/WalletPage').catch(noop)
+      import('@/pages/officer/NotificationsPage').catch(noop)
+      import('@/pages/officer/ProfilePage').catch(noop)
       break
     case 'director':
     case 'admin':
-      import('@/pages/director/DashboardPage')
-      import('@/pages/director/WithdrawalsPage')
-      import('@/pages/director/StaffPage')
-      import('@/pages/director/NotificationsPage')
-      import('@/pages/director/MorePage')
+      import('@/pages/director/DashboardPage').catch(noop)
+      import('@/pages/director/WithdrawalsPage').catch(noop)
+      import('@/pages/director/StaffPage').catch(noop)
+      import('@/pages/director/NotificationsPage').catch(noop)
+      import('@/pages/director/MorePage').catch(noop)
       break
     case 'service_worker':
-      import('@/pages/worker/WorkerDashboardPage')
-      import('@/pages/worker/WorkerMyJobsPage')
-      import('@/pages/worker/WorkerEarningsPage')
-      import('@/pages/worker/WorkerDisputesPage')
-      import('@/pages/worker/WorkerProfilePage')
+      import('@/pages/worker/WorkerDashboardPage').catch(noop)
+      import('@/pages/worker/WorkerMyJobsPage').catch(noop)
+      import('@/pages/worker/WorkerEarningsPage').catch(noop)
+      import('@/pages/worker/WorkerDisputesPage').catch(noop)
+      import('@/pages/worker/WorkerProfilePage').catch(noop)
       break
   }
 }

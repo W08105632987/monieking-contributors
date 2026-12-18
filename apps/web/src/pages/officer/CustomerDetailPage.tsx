@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { AnimatePresence } from 'framer-motion'
 import {
-  ArrowLeft, Building2, CreditCard, Phone, Users, Plus, Fingerprint, Bell,
+  ArrowLeft, Building2, CreditCard, Phone, Users, Plus, Fingerprint, Landmark, Bell,
 } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from '@/lib/notify'
@@ -220,6 +220,19 @@ export default function CustomerDetailPage() {
               <Fingerprint className="w-4.5 h-4.5 text-green-700 dark:text-night-100" />
             </div>
             <span className="text-green-900 dark:text-white text-sm font-semibold">NIN, BVN & other service history</span>
+          </div>
+        </button>
+
+        {/* Cooperative shortcut */}
+        <button
+          onClick={() => navigate(`/officer/coop/${customerId}`)}
+          className="w-full flex items-center justify-between bg-white dark:bg-night-700 rounded-2xl border border-green-100 dark:border-night-500 shadow-card p-3.5 mb-6 active:scale-[0.99] transition-transform"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-green-100 dark:bg-night-600 flex items-center justify-center">
+              <Landmark className="w-4.5 h-4.5 text-green-700 dark:text-night-100" />
+            </div>
+            <span className="text-green-900 dark:text-white text-sm font-semibold">Cooperative: join &amp; manage</span>
           </div>
         </button>
 

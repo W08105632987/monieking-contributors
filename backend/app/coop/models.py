@@ -75,6 +75,10 @@ class CoopMember(Base):
     fee_paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     next_of_kin: Mapped[dict | None] = mapped_column(JSONB)
     death_flagged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Officer-managed membership (migration 080)
+    joined_by_officer_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    coop_sms_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    sms_accrued_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
 
 class CoopLoan(Base):
@@ -257,6 +261,18 @@ class CoopWithdrawal(Base):
     reason: Mapped[str | None] = mapped_column(Text)
     decided_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    sms_charge_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)   # cooperative text-alert fees taken off this payout
+
+
+class CoopSmsFee(Base):
+    """Cooperative text-alert fees taken off a payout (+) or given back (-). Read by the accounting center as MonieKing income."""
+    __tablename__ = "coop_sms_fees"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    member_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("coop_members.id"), nullable=False)
+    delta_kobo: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    reference: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    is_test: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
