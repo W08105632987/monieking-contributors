@@ -157,6 +157,10 @@ async def submit_kyc(
     db: AsyncSession = Depends(get_db),
 ):
     """
+    DISABLED (security). This old route verified a NIN only as "exists" (no name check), did not keep the NIN
+    for directors, and wrote no kyc_lookups record. The app uses /kyc/nin/preview + /kyc/nin/confirm instead
+    (name must match, NIN is sealed, lookup is recorded). Nothing in the web app calls this route.
+
     Links BVN and/or NIN to the account's EXISTING virtual account
     (created automatically at signup — every account gets a real,
     working account number right away, no KYC required to have one at
@@ -168,6 +172,7 @@ async def submit_kyc(
     Safe to call again later to add the second identifier (e.g. BVN
     now, NIN later for the higher limit).
     """
+    raise HTTPException(status_code=410, detail="This verification route has been retired. Please update the app and verify from the KYC screen.")
     if not body.bvn and not body.nin:
         raise HTTPException(status_code=400, detail="Provide your BVN, NIN, or both")
     if body.bvn and current_user.bvn_linked:
