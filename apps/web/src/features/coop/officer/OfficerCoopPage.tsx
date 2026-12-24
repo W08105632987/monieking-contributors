@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ChevronRight, Search, ShieldAlert, UserRound, Users } from 'lucide-react'
+import { ChevronDown, ChevronRight, Search, ShieldAlert, UserPlus, UserRound, Users } from 'lucide-react'
 import { cn, formatNaira } from '@/lib/utils'
 import { EASE_OUT } from '@/lib/motion'
 import { Card, CoopPage, Empty, LoadError, Pill, Skel } from '../ui'
 import { initials } from './parts'
-import { useOfficerCustomers, type OfficerCustomerRow } from './officerApi'
+import { useOfficerCustomers, useOfficerOthers, type OfficerCustomerRow, type OfficerOther } from './officerApi'
+import { AddCustomerSheet } from './AddCustomerSheet'
 
 type Filter = 'all' | 'members' | 'not' | 'nin'
 const FILTERS: { key: Filter; label: string }[] = [
@@ -21,7 +22,10 @@ export default function OfficerCoopPage() {
   const nav = useNavigate()
   const [q, setQ] = useState('')
   const [f, setF] = useState<Filter>('all')
+  const [openOthers, setOpenOthers] = useState(false)
+  const [adding, setAdding] = useState<OfficerOther | null>(null)
   const { data, isLoading, isError, error, refetch } = useOfficerCustomers(q.trim())
+  const othersQ = useOfficerOthers(q.trim(), openOthers)
   const items = useMemo(() => (data?.items ?? []).filter((c) => match(c, f)), [data, f])
   const counts = useMemo(() => {
     const all = data?.items ?? []
@@ -38,6 +42,12 @@ export default function OfficerCoopPage() {
           </div>
         ))}
       </div>
+
+      {data && (
+        <p className="mt-3 text-center text-xs font-semibold text-green-600 dark:text-night-200">
+          {data.zone_total} customers in your zone · {data.total} ready for the cooperative{data.not_listed_total > 0 ? ` · ${data.not_listed_total} not listed` : ''}
+        </p>
+      )}
 
       <div className="sticky top-0 z-10 -mx-4 mt-4 bg-green-50/95 px-4 pb-2 pt-1 dark:bg-night-800/95">
         <div className="relative">
@@ -86,6 +96,43 @@ export default function OfficerCoopPage() {
           </AnimatePresence>
         </div>
       )}
+
+      {/* the zone's customers who are not in the list above, why, and a way to add them */}
+      {!!data && data.not_listed_total > 0 && (
+        <div className="mb-8 mt-2">
+          <button onClick={() => setOpenOthers((v) => !v)} aria-expanded={openOthers}
+            className="flex w-full items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-left dark:border-amber-500/30 dark:bg-amber-500/10">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-200 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200"><UserPlus className="h-5 w-5" /></span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-extrabold text-amber-950 dark:text-amber-100">{data.not_listed_total} not in your list</p>
+              <p className="text-xs text-amber-900 dark:text-amber-200">They signed up on their own. Tap to see why, and add the ones who are with you.</p>
+            </div>
+            <ChevronDown className={cn('h-5 w-5 shrink-0 text-amber-800 transition-transform duration-200', openOthers && 'rotate-180')} />
+          </button>
+          <AnimatePresence initial={false}>
+            {openOthers && (
+              <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto', transition: { duration: 0.28, ease: EASE_OUT } }} exit={{ opacity: 0, height: 0, transition: { duration: 0.18 } }} className="overflow-hidden">
+                <div className="space-y-2 pt-2">
+                  {othersQ.isLoading && !othersQ.data ? <Skel h="h-20" /> : (othersQ.data?.items ?? []).map((o) => (
+                    <Card key={o.id}>
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-sm font-extrabold text-slate-700 dark:bg-night-600 dark:text-night-100">{initials(o.name)}</span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-extrabold text-green-900 dark:text-white">{o.name}</p>
+                          <p className="mt-0.5 text-[11px] leading-snug text-green-600 dark:text-night-200">{o.reason_text}</p>
+                          {o.can_add && <button onClick={() => setAdding(o)} className="mt-2 rounded-full bg-green-900 px-4 py-1.5 text-xs font-bold text-white active:scale-95 transition-transform dark:bg-copper-400 dark:text-green-950">Add to my list</button>}
+                        </div>
+                      </div>
+                    </Card>
+                  ))}
+                  {othersQ.data && othersQ.data.items.length === 0 && <p className="py-3 text-center text-xs text-green-600 dark:text-night-200">No one matches your search.</p>}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
+      <AddCustomerSheet open={!!adding} onClose={() => setAdding(null)} customer={adding} />
     </CoopPage>
   )
 }

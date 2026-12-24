@@ -39,6 +39,9 @@ class Wallet(Base):
     virtual_account_ref:    Mapped[str | None] = mapped_column(String(100), unique=True)
     virtual_account_name:   Mapped[str | None] = mapped_column(String(200))
     is_frozen: Mapped[bool] = mapped_column(Boolean, default=False)
+    frozen_reason:    Mapped[str | None]      = mapped_column(Text, nullable=True)       # set when the SYSTEM froze it (see services/fund_guard.py)
+    frozen_at:        Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    frozen_by_system: Mapped[bool]            = mapped_column(Boolean, default=False, server_default='false', nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     owner:        Mapped["User"]                  = relationship("User", back_populates="wallet")

@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react'
 import { downloadFromApi } from '@/lib/download'
 import { AlertTriangle, Check, CheckCircle2, Download, Landmark, Play, RefreshCw, ShieldCheck, X, XCircle } from 'lucide-react'
 import { formatNaira } from '@/lib/utils'
-import { getErrorMessage } from '@/lib/api'
+import { api, getErrorMessage } from '@/lib/api'
+import { useQuery } from '@tanstack/react-query'
 import toast from '@/lib/notify'
 import { post, postIdem, useCoopAction } from '../api'
 import { newKey, useAuthPrompt } from '../auth'
@@ -474,3 +475,34 @@ export function AuditTab() {
   )
 }
 export type { ReactNode }
+
+
+/** Members officers joined for their customers: per officer, how many, how many still need their NIN verified, and the money held. */
+export function OfficersTab() {
+  const { data, isLoading } = useQuery({ queryKey: ['coop-officer-managed'], queryFn: async () => (await api.get('/coop/admin/officer-managed')).data as { members: number; unverified: number; held_kobo: number; paid_in_30d_kobo: number; officers: { officer_id: string; name: string; phone: string; members: number; unverified: number; alerts_on: number; held_kobo: number; paid_in_30d_kobo: number }[] } })
+  if (isLoading || !data) return <div className="space-y-2"><div className="h-24 animate-pulse rounded-2xl bg-green-100 dark:bg-night-600" /><div className="h-24 animate-pulse rounded-2xl bg-green-100 dark:bg-night-600" /></div>
+  return (
+    <div>
+      <div className="grid grid-cols-2 gap-2">
+        {[['Members joined by officers', String(data.members)], ['Still need NIN', String(data.unverified)], ['Money held for them', formatNaira(data.held_kobo)], ['Paid in by officers (30 days)', formatNaira(data.paid_in_30d_kobo)]].map(([k, v]) => (
+          <div key={k} className="rounded-2xl border border-green-100 bg-white p-3.5 dark:border-night-500 dark:bg-night-700"><p className="text-[11px] font-bold text-green-600 dark:text-night-300">{k}</p><p className="mt-0.5 text-lg font-extrabold text-green-950 dark:text-white">{v}</p></div>
+        ))}
+      </div>
+      <p className="mb-2 mt-5 px-1 text-[11px] font-extrabold uppercase tracking-wider text-green-600 dark:text-night-300">By officer</p>
+      {data.officers.length === 0 && <p className="rounded-2xl bg-white p-4 text-center text-sm text-green-600 dark:bg-night-700 dark:text-night-300">No officer has joined a customer yet.</p>}
+      <div className="space-y-2">
+        {data.officers.map((o) => (
+          <div key={o.officer_id} className="rounded-2xl border border-green-100 bg-white p-4 dark:border-night-500 dark:bg-night-700">
+            <div className="flex items-center justify-between gap-2"><p className="truncate text-sm font-extrabold text-green-950 dark:text-white">{o.name}</p><span className="shrink-0 rounded-full bg-green-100 px-2.5 py-0.5 text-[11px] font-extrabold text-green-800 dark:bg-night-600 dark:text-night-100">{o.members} member{o.members === 1 ? '' : 's'}</span></div>
+            <p className="text-[11px] text-green-600 dark:text-night-300">{o.phone}</p>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+              <div><p className="text-sm font-extrabold text-green-950 dark:text-white">{formatNaira(o.held_kobo)}</p><p className="text-[10px] text-green-600 dark:text-night-300">held</p></div>
+              <div><p className="text-sm font-extrabold text-green-950 dark:text-white">{formatNaira(o.paid_in_30d_kobo)}</p><p className="text-[10px] text-green-600 dark:text-night-300">paid in, 30 days</p></div>
+              <div><p className={`text-sm font-extrabold ${o.unverified ? 'text-amber-600' : 'text-green-950 dark:text-white'}`}>{o.unverified}</p><p className="text-[10px] text-green-600 dark:text-night-300">need NIN</p></div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}

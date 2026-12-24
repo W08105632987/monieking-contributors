@@ -1,4 +1,4 @@
-import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
+import { createElement, lazy, useMemo, type ComponentProps, type ComponentType } from 'react'
 
 /**
  * `React.lazy` that survives a bad connection.
@@ -19,7 +19,7 @@ export function isChunkError(e: unknown): boolean {
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 
 function waitForOnline(maxMs: number): Promise<void> {
-  if (typeof navigator === 'undefined' || navigator.onLine) return Promise.resolve()
+  if (typeof navigator === 'undefined' || navigator.onLine !== false) return Promise.resolve()
   return new Promise((resolve) => {
     const done = () => { window.removeEventListener('online', done); clearTimeout(t); resolve() }
     const t = setTimeout(done, maxMs)
@@ -42,7 +42,8 @@ export async function loadWithRetry<T>(factory: () => Promise<T>, attempts = 4):
   let last: unknown
   for (let i = 0; i < attempts; i++) {
     try {
-      await waitForOnline(25_000)
+      await waitForOnline(3_000)    // offline: wait only briefly, then fail so the page can say so at once (it retries when the connection is back)
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('Failed to fetch dynamically imported module (offline)')
       return await factory()
     } catch (e) {
       last = e
@@ -51,10 +52,20 @@ export async function loadWithRetry<T>(factory: () => Promise<T>, attempts = 4):
     }
   }
   // Still failing while online: most likely a new release replaced the files. Fetch the fresh app once.
-  if (typeof navigator !== 'undefined' && navigator.onLine && reloadOnce()) return new Promise<T>(() => { /* page is reloading */ })
+  if (typeof navigator !== 'undefined' && navigator.onLine !== false && typeof window !== 'undefined' && reloadOnce()) return new Promise<T>(() => { /* page is reloading */ })
   throw last
 }
 
-export function lazyWithRetry<T extends ComponentType<any>>(factory: () => Promise<{ default: T }>): LazyExoticComponent<T> {
-  return lazy(() => loadWithRetry(factory))
+/**
+ * A page that is loaded on demand. If its download fails, the next time the page is mounted (the offline notice remounts it when the
+ * connection returns) it downloads again; React itself would remember the failure for good.
+ */
+export function lazyWithRetry<T extends ComponentType<any>>(factory: () => Promise<{ default: T }>) {
+  let failed = false
+  const make = () => lazy(() => loadWithRetry(factory).catch((e) => { failed = true; throw e }))
+  let Current = make()
+  return function LazyRoute(props: ComponentProps<T>) {
+    const C = useMemo(() => { if (failed) { Current = make(); failed = false } return Current }, [])
+    return createElement(C as ComponentType<any>, props)
+  }
 }

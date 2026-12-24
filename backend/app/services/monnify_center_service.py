@@ -160,7 +160,7 @@ async def _funding_rows(db: AsyncSession, since: datetime) -> list[tuple]:
         "FROM funding_records WHERE created_at >= :since ORDER BY created_at DESC"), {"since": since})).all()
 
 
-async def settlement_position(db: AsyncSession, now: datetime | None = None, include_due_today: bool = False) -> dict:
+async def settlement_position(db: AsyncSession, now: datetime | None = None, include_due_today: bool = False, late_limit: int = 25) -> dict:
     """Pending (not yet due), due today, and late (overdue) settlements, in kobo."""
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(WAT).date()
@@ -190,7 +190,7 @@ async def settlement_position(db: AsyncSession, now: datetime | None = None, inc
             due_today += net; n_due += 1
         elif kind == "late":
             late += net; n_late += 1
-            if len(late_items) < 25:
+            if len(late_items) < late_limit:
                 late_items.append({"reference": ref, "amount_kobo": net, "paid_on": created.astimezone(WAT).date().isoformat(), "expected_on": due.isoformat()})
     if include_due_today:
         pending += due_today

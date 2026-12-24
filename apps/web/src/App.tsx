@@ -6,6 +6,7 @@ import { PlayAppGate } from '@/components/layout/PlayAppGate'
 import { AffiliatedWorkerOnly } from '@/components/layout/CompanyWorkerRedirect'
 import { InactivityMonitor } from '@/components/layout/InactivityMonitor'
 import { ConnectionBanner } from '@/components/layout/ConnectionBanner'
+import { PageOfflineBoundary } from '@/components/layout/PageOfflineBoundary'
 import { MaintenanceModeScreen } from '@/components/layout/MaintenanceModeScreen'
 import { useMaintenanceStore } from '@/store/maintenance.store'
 import { useServerHealthStore } from '@/store/serverHealth.store'
@@ -174,6 +175,8 @@ const CoopConsentsPage    = lazyWithRetry(() => import('@/features/coop/pages/Ac
 const CoopMyDividendsPage = lazyWithRetry(() => import('@/features/coop/pages/AccountPages').then((m) => ({ default: m.MyDividendsPage })))
 const CoopStatementPage   = lazyWithRetry(() => import('@/features/coop/pages/AccountPages').then((m) => ({ default: m.StatementPage })))
 const DirectorCoopPage    = lazyWithRetry(() => import('@/features/coop/director/DirectorCoopPage'))
+const PersonActivityPage  = lazyWithRetry(() => import('@/features/metrics/PersonActivityPage'))
+const AlertDetailPage     = lazyWithRetry(() => import('@/features/alerts/AlertDetailPage'))
 const OfficerCoopPage     = lazyWithRetry(() => import('@/features/coop/officer/OfficerCoopPage'))
 const OfficerCoopCustomerPage = lazyWithRetry(() => import('@/features/coop/officer/OfficerCustomerPage'))
 const GroupsHomePage      = lazyWithRetry(() => import('@/features/groups/pages/GroupsHomePage'))
@@ -240,7 +243,7 @@ export default function App() {
     const ask = async () => {
       try {
         const r = await api.get('/maintenance', { timeout: 6000 })
-        if (!stop) useMaintenanceStore.getState().set({ on: !!r.data.on, message: r.data.message ?? '', eta: r.data.eta ?? null, startedAt: r.data.started_at ?? null })
+        if (!stop) useMaintenanceStore.getState().set({ on: !!r.data.on, message: r.data.message ?? '', eta: r.data.eta ?? null, startedAt: r.data.started_at ?? null, kind: r.data.kind === 'soft' ? 'soft' : 'hard' })
       } catch { /* the server-down screen handles real outages */ }
     }
     ask()
@@ -292,6 +295,7 @@ export default function App() {
           component's own docstring for why pre-auth pages matter here
           too. */}
       <AnalyticsTracker />
+      <PageOfflineBoundary>
       <Suspense fallback={<PageContentSkeleton />}>
         <Routes>
           {/* ── Public ──
@@ -404,6 +408,8 @@ export default function App() {
             <Route path="/officer/earnings"       element={<AuthGuard allowedRoles={['officer']}><OfficerEarnings /></AuthGuard>} />
             <Route path="/officer/welcome"        element={<AuthGuard allowedRoles={['officer']}><OfficerWelcome /></AuthGuard>} />
             <Route path="/director/alerts" element={<AuthGuard allowedRoles={['director']}><DirectorAlerts /></AuthGuard>} />
+ 			<Route path="/director/metrics/person" element={<AuthGuard allowedRoles={['director']}><PersonActivityPage /></AuthGuard>} />
+            <Route path="/director/alerts/:id" element={<AuthGuard allowedRoles={['director']}><AlertDetailPage /></AuthGuard>} />
             <Route path="/director/officer-payouts" element={<AuthGuard allowedRoles={['director']}><DirectorOfficerPayouts /></AuthGuard>} />
             <Route path="/officer/disputes"       element={<AuthGuard allowedRoles={['officer']}><DisputesListPage /></AuthGuard>} />
             <Route path="/officer/customers/:customerId/verify/:kind" element={<AuthGuard allowedRoles={['officer']}><PlayAppGate param="kind"><VerifyLookupPage /></PlayAppGate></AuthGuard>} />
@@ -474,6 +480,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/auth/login" replace />} />
         </Routes>
       </Suspense>
+      </PageOfflineBoundary>
 
       {/* Scrolling ticker — pinned above the bottom nav on every authenticated page, every role */}
       {isAuthenticated && <InstantMessageTicker />}

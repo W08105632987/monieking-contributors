@@ -64,6 +64,13 @@ async def credit_wallet(
     if locked_wallet.is_frozen:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Wallet is frozen")
 
+    # A "wallet funding" credit must come from a source that declared itself (Monnify webhook, a signed-in director, an internal move).
+    # One that did not is flagged on the spot (services/fund_guard.py). The credit itself still goes through: money is never silently dropped.
+    if category == TxCategory.WALLET_FUNDING:
+        from app.services import fund_guard
+        if fund_guard.authority() is None:
+            await fund_guard.unproven_credit(db, locked_wallet, amount_kobo, reference, initiated_by)
+
     locked_wallet.balance_kobo += amount_kobo
     new_balance = locked_wallet.balance_kobo
 

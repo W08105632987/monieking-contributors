@@ -470,6 +470,9 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 /* ── Phone keyboard: overlays and sheets rise ABOVE it instead of hiding behind it (see lib/keyboardLayout.ts) ── */
 .kb-open .fixed.inset-0 { padding-bottom: var(--kb-inset, 0px); }
 .kb-open [role="dialog"] { max-height: calc(var(--vvh, 100dvh) - 12px); overflow-y: auto; }
+/* The bottom navigation would sit right on top of the keyboard and cover the field being typed into, so it slides away while typing. */
+#app-bottom-nav { transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.kb-open #app-bottom-nav { transform: translateY(110%); pointer-events: none; }
 /* never let a tapped field sit hard against the top or bottom edge */
 input, textarea, select { scroll-margin-block: 96px; }
 

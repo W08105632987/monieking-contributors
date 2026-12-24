@@ -17,6 +17,7 @@ from app.services.notification_service import send_notification
 from app.services.pin_service import check_pin
 from app.services.user_service import resolve_user
 from app.utils.audit import log_action
+from app.services.fund_guard import funding_authority
 
 router = APIRouter(prefix="/officer-earnings", tags=["officer-earnings"])
 
@@ -120,8 +121,9 @@ async def commission_to_wallet(body: ToWalletBody, current_user: CurrentUser, db
     db.add(payout)
     await db.flush()
     wallet = await get_or_create_wallet(db, officer.id)
-    await credit_wallet(db, wallet=wallet, amount_kobo=kobo, category=TxCategory.WALLET_FUNDING, reference=f"commission-to-wallet:{payout.id}",
-                        description="Commission moved to wallet", initiated_by=officer.id, related_entity_type="officer_payout")
+    with funding_authority("system"):      # moving the officer's own earned commission into her wallet
+        await credit_wallet(db, wallet=wallet, amount_kobo=kobo, category=TxCategory.WALLET_FUNDING, reference=f"commission-to-wallet:{payout.id}",
+                            description="Commission moved to wallet", initiated_by=officer.id, related_entity_type="officer_payout")
     await log_action(db, actor_id=officer.id, action="officer_commission.to_wallet", entity_type="officer_payout", entity_id=str(payout.id), new_value={"amount_kobo": kobo})
     return {"moved_kobo": kobo, "commission_available_kobo": bal["available_kobo"] - kobo}
 

@@ -641,6 +641,12 @@ async def login(
     """
     result = await db.execute(select(User).where(User.phone_number == body.phone_number))
     user = result.scalar_one_or_none()
+    # For the server-side access log: every attempt shows who it was aimed at (the real account when there is one, always the masked number).
+    from app.core.access_log import mask_phone
+    _st = request.scope.setdefault("state", {})
+    _st["access_detail"] = mask_phone(body.phone_number) or "unrecognised number"
+    if user:
+        _st["access_user"] = str(user.id)
     if not user:
         # Deliberately the same generic message as a wrong password —
         # confirming *whether an account exists* is its own information

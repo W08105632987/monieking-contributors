@@ -34,7 +34,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <ErrorBoundary>
       <QueryProvider>
         <MotionConfig reducedMotion="user">
-        <BrowserRouter>
+        <BrowserRouter future={{ v7_startTransition: true }}>
           <App />
           <FeedbackModalHost />
           <DialogHost />

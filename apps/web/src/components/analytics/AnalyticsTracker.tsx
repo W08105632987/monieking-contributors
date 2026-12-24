@@ -3,16 +3,7 @@ import { useLocation } from 'react-router-dom'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/store/auth.store'
 
-const SESSION_KEY = 'monieking-analytics-session'
-
-function getSessionId(): string {
-  let id = localStorage.getItem(SESSION_KEY)
-  if (!id) {
-    id = crypto.randomUUID()
-    localStorage.setItem(SESSION_KEY, id)
-  }
-  return id
-}
+import { getSessionId } from '@/lib/analyticsSession'
 
 function sendEvent(payload: Record<string, unknown>) {
   const body = JSON.stringify(payload)

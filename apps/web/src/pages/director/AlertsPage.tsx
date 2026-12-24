@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, Bell, CheckCircle2, XCircle, Mail, MessageSquare, Radio, ChevronDown, Send } from 'lucide-react'
+import { ArrowLeft, Bell, CheckCircle2, XCircle, Mail, MessageSquare, Radio, ChevronRight, Send, ShieldCheck } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import toast from '@/lib/notify'
 import { api, getErrorMessage } from '@/lib/api'
@@ -19,15 +19,12 @@ export default function DirectorAlertsPage() {
   const nav = useNavigate()
   const qc = useQueryClient()
   const [tab, setTab] = useState<'active' | 'resolved'>('active')
-  const [open, setOpen] = useState<string | null>(null)
 
   const { data } = useQuery({ queryKey: ['system-alerts', tab], refetchInterval: 30_000,
     queryFn: async () => (await api.get<{ alerts: Alert[]; active: number; critical: number }>('/system-alerts', { params: { status: tab } })).data })
   const { data: ch } = useQuery({ queryKey: ['system-alerts-status'], queryFn: async () => (await api.get<Channels>('/system-alerts/status')).data })
   const refresh = () => { qc.invalidateQueries({ queryKey: ['system-alerts'] }); qc.invalidateQueries({ queryKey: ['system-alerts-summary'] }); qc.invalidateQueries({ queryKey: ['system-alerts-status'] }) }
 
-  const act = useMutation({ mutationFn: ({ id, what }: { id: string; what: 'acknowledge' | 'resolve' }) => api.post(`/system-alerts/${id}/${what}`),
-    onSuccess: refresh, onError: (e) => toast.error(getErrorMessage(e)) })
   const test = useMutation({
     mutationFn: async (include_sms: boolean) => (await api.post<{ email_sent: boolean; recipients: string[]; email_last_fail_reason: string | null }>('/system-alerts/test', { include_sms })).data,
     onSuccess: (r) => { r.email_sent ? toast.success(`Test email sent to ${r.recipients.join(', ')}`) : toast.error(`Email NOT delivered: ${r.email_last_fail_reason ?? 'unknown reason'}`); refresh() },
@@ -96,36 +93,67 @@ export default function DirectorAlertsPage() {
         </div>
 
         {data?.alerts.length === 0 && <p className="py-10 text-center text-sm text-green-500 dark:text-night-300">{tab === 'active' ? 'Nothing is wrong right now.' : 'No resolved alerts yet.'}</p>}
+        <FundGuardCard />
         {data?.alerts.map(a => (
-          <div key={a.id} className="mb-2.5 overflow-hidden rounded-2xl border border-green-100 bg-white shadow-card dark:border-night-500 dark:bg-night-700">
-            <button onClick={() => setOpen(open === a.id ? null : a.id)} className="flex w-full items-start gap-3 p-3.5 text-left">
-              <span className={cn('mt-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase', SEV[a.severity])}>{a.severity}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-bold leading-snug text-green-950 dark:text-white">{a.title}</span>
-                <span className="mt-0.5 block text-[11px] text-green-500 dark:text-night-300">
-                  {a.category} · first {formatDateTime(a.created_at)}{a.occurrences > 1 ? ` · seen ${a.occurrences}×` : ''}{a.email_ok === false ? ' · email FAILED' : a.email_ok ? ' · emailed' : ''}
-                </span>
+          <button key={a.id} onClick={() => nav(`/director/alerts/${a.id}`)}
+            className="mb-2.5 flex w-full items-start gap-3 overflow-hidden rounded-2xl border border-green-100 bg-white p-3.5 text-left shadow-card transition-transform active:scale-[0.99] dark:border-night-500 dark:bg-night-700">
+            <span className={cn('mt-0.5 rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase', SEV[a.severity])}>{a.severity}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold leading-snug text-green-950 dark:text-white">{a.title}</span>
+              <span className="mt-0.5 block text-[11px] text-green-500 dark:text-night-300">
+                {a.category} · first {formatDateTime(a.created_at)}{a.occurrences > 1 ? ` · seen ${a.occurrences}×` : ''}{a.status === 'acknowledged' ? ' · being handled' : ''}
               </span>
-              <ChevronDown className={cn('mt-1 h-4 w-4 shrink-0 text-green-400 transition-transform', open === a.id && 'rotate-180')} />
-            </button>
-            {open === a.id && (
-              <div className="border-t border-green-50 px-3.5 pb-3.5 pt-2 dark:border-night-600">
-                {Object.entries(a.detail ?? {}).map(([k, v]) => (
-                  <p key={k} className="py-0.5 text-xs"><span className="font-semibold text-green-700 dark:text-night-200">{k}: </span><span className="break-words text-green-600 dark:text-night-300">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</span></p>
-                ))}
-                <p className="mt-1 text-[11px] text-green-400 dark:text-night-400">Last seen {formatDateTime(a.last_seen_at)}{a.resolved_at ? ` · resolved ${formatDateTime(a.resolved_at)}` : ''}</p>
-                {a.status !== 'resolved' && (
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <button disabled={a.status === 'acknowledged' || act.isPending} onClick={() => act.mutate({ id: a.id, what: 'acknowledge' })} className="rounded-xl border-2 border-green-200 py-2 text-xs font-bold text-green-800 disabled:opacity-40 dark:border-night-500 dark:text-night-100">{a.status === 'acknowledged' ? 'Acknowledged' : 'I am on it'}</button>
-                    <button disabled={act.isPending} onClick={() => act.mutate({ id: a.id, what: 'resolve' })} className="rounded-xl bg-green-700 py-2 text-xs font-bold text-white disabled:opacity-50">Mark resolved</button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+              <span className="mt-1 block text-[11px] font-bold text-green-700 dark:text-night-100">Open the full explanation</span>
+            </span>
+            <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-green-400" />
+          </button>
         ))}
         <p className="flex items-center gap-1.5 py-4 text-[11px] text-green-400 dark:text-night-400"><Radio className="h-3 w-3" />Refreshes every 30 seconds. <Send className="h-3 w-3" />Recovered problems are resolved automatically.</p>
       </div>
+    </div>
+  )
+}
+
+
+const GUARD = [
+  { key: 'off', label: 'Off', text: 'No automatic checks on how money reaches wallets.' },
+  { key: 'alert', label: 'Alert only', text: 'Raise a critical alert when money reaches a wallet with no legitimate source. Nothing is frozen. Recommended while you are watching for false alarms.' },
+  { key: 'freeze', label: 'Alert and freeze', text: 'The same, and freeze that wallet at once. The customer sees "frozen due to suspicious events, contact support" with a WhatsApp button. You unfreeze from their page.' },
+] as const
+
+/** The automatic protection against money that reaches a wallet without a legitimate source (Monnify, a signed-in director, or an internal move). */
+function FundGuardCard() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['fund-guard'], queryFn: async () => (await api.get<{ mode: string }>('/system-alerts/fund-guard')).data })
+  const [ask, setAsk] = useState(false)
+  const set = useMutation({
+    mutationFn: async (mode: string) => (await api.put('/system-alerts/fund-guard', { mode })).data,
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['fund-guard'] }); toast.success('Protection updated'); setAsk(false) },
+    onError: (e) => toast.error(getErrorMessage(e)),
+  })
+  if (!data) return null
+  return (
+    <div className="mb-4 rounded-2xl border border-green-100 bg-white p-4 shadow-card dark:border-night-500 dark:bg-night-700">
+      <div className="flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-green-700 dark:text-night-100" /><p className="text-sm font-extrabold text-green-900 dark:text-white">Automatic wallet protection</p></div>
+      <p className="mt-1 text-xs leading-snug text-green-600 dark:text-night-300">Checked every minute, and the moment money is added. Real payments (Monnify, a director funding by hand, commission, cooperative payouts) are never flagged.</p>
+      <div className="mt-3 grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Protection mode">
+        {GUARD.map((g) => (
+          <button key={g.key} role="radio" aria-checked={data.mode === g.key} disabled={set.isPending}
+            onClick={() => (g.key === 'freeze' ? setAsk(true) : set.mutate(g.key))}
+            className={cn('rounded-xl px-2 py-2.5 text-xs font-extrabold transition-colors', data.mode === g.key ? 'bg-green-900 text-white dark:bg-copper-400 dark:text-green-950' : 'bg-green-50 text-green-800 dark:bg-night-600 dark:text-night-100')}>{g.label}</button>
+        ))}
+      </div>
+      <p className="mt-2 text-[11px] leading-snug text-green-700 dark:text-night-200">{GUARD.find((g) => g.key === data.mode)?.text}</p>
+      {ask && (
+        <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-500/30 dark:bg-amber-500/10">
+          <p className="text-xs font-extrabold text-amber-950 dark:text-amber-100">Turn on freezing?</p>
+          <p className="mt-1 text-[11px] leading-snug text-amber-900 dark:text-amber-200">A wallet will be frozen the moment unsourced money reaches it. A balance you change by hand in the database also counts. Run on "Alert only" for a few days first and check that every alert is a real problem.</p>
+          <div className="mt-2 flex gap-2">
+            <button onClick={() => set.mutate('freeze')} className="rounded-full bg-red-600 px-4 py-2 text-xs font-bold text-white active:scale-95">Yes, freeze</button>
+            <button onClick={() => setAsk(false)} className="rounded-full border border-amber-400 px-4 py-2 text-xs font-bold text-amber-900 dark:text-amber-200">Not yet</button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

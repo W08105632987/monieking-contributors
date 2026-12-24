@@ -1,4 +1,6 @@
 import { motion, type Variants } from 'framer-motion'
+import { FrozenNotice } from '@/components/ui/FrozenNotice'
+import { SeasonalBanner } from '@/components/ui/SeasonalBanner'
 import { Avatar } from '@/components/ui/Avatar'
 import { Plus, ArrowUpRight, ArrowDownLeft, TrendingUp, Copy, Eye, EyeOff, CheckCircle2, Bell, FileText, ChevronRight } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
@@ -75,6 +77,8 @@ export default function DashboardPage() {
 
       {/* ── Scrollable content ── */}
       <div className="flex-1 overflow-y-auto pb-safe-nav px-4">
+        <FrozenNotice />
+        <SeasonalBanner role="customer" />
 
         {/* Greeting */}
         <motion.div

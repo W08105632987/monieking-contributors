@@ -35,18 +35,35 @@ def is_locked(user: User) -> bool:
     return user.officer_edit_locked_at is not None
 
 
+def can_manage(officer: User, target: User | None) -> bool:
+    """An officer covers a customer of her zone if she registered them (cash customers) or was added to help them with the cooperative."""
+    return bool(target is not None and target.role == UserRole.CUSTOMER and target.deleted_at is None
+                and officer.zone_id is not None and target.zone_id == officer.zone_id
+                and (target.is_manual_customer or target.coop_officer_id == officer.id))
+
+
+def has_own_account(target: User) -> bool:
+    """A customer who signed up on their own: they run their own app, so some things (loans, guarantees, details, NIN) stay with them."""
+    return not target.is_manual_customer
+
+
 async def managed_customer(db: AsyncSession, officer: User, customer_id) -> User:
-    """The customer, if the officer covers their zone and the officer is the one who looks after them. Otherwise a plain 404."""
+    """The customer, if the officer covers them. Otherwise a plain 404."""
     try:
         cid = uuid.UUID(str(customer_id))
     except (ValueError, AttributeError):
         raise CoopError("Customer not found", 404)
     target = await db.get(User, cid)
-    ok = (target is not None and target.role == UserRole.CUSTOMER and target.deleted_at is None and target.is_manual_customer
-          and officer.zone_id is not None and target.zone_id == officer.zone_id)
-    if not ok:
-        raise CoopError("Customer not found in your zone", 404)
+    if not can_manage(officer, target):
+        raise CoopError("Customer not found in your list. If they signed up on their own, add them from \"Not in your list\".", 404)
     return target
+
+
+def own_account_blocked(path: str, method: str) -> bool:
+    """Loans and guarantees need the customer's own consent and signature, so for a customer with their own account they happen in their app."""
+    if method == "GET":
+        return False
+    return (("/coop/loans" in path and not path.endswith("/repay")) or "/coop/invites" in path or path.endswith("/coop/pool"))
 
 
 async def coop_user(request: Request, current_user: CurrentUser, db: AsyncSession = Depends(get_db)) -> User:
@@ -63,6 +80,8 @@ async def coop_user(request: Request, current_user: CurrentUser, db: AsyncSessio
     if request.method != "GET" and not any(request.url.path.endswith(p) for p in NO_PRESENCE_NEEDED) \
             and request.headers.get(PRESENT_HEADER, "").lower() not in ("1", "yes", "true"):
         raise CoopError("Confirm that the customer is with you before going on.", 400, "customer_not_present")
+    if has_own_account(target) and own_account_blocked(request.url.path, request.method):
+        raise CoopError("This customer has their own app account, so loans and guarantees are done by them in their own app.", 403, "customer_own_account")
     request.state.coop_officer = current_user
     return target
 

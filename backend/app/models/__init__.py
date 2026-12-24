@@ -66,3 +66,4 @@ from app.models.system_alert import SystemAlert  # noqa: F401
 from app.models.airtime_cash import AirtimeCashRequest  # noqa: F401
 from app.models.company_funds import FundTransfer, FundAccountBalance, DayClosing
 from app.models.bill_center import MonnifyWalletEvent, BillReconRun, BillReconAck, SupplierIncident, SupplierBalanceLog  # noqa: E402,F401
+from app.models.access_event import AccessEvent  # noqa: F401

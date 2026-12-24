@@ -99,6 +99,7 @@ export interface Wallet {
   virtual_account_name?: string | null
   virtual_account_ref: string | null
   is_frozen: boolean
+  frozen_reason?: string | null
   created_at: string
 }
 

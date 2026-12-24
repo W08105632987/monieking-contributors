@@ -614,6 +614,7 @@ async def get_user_wallet_summary(
     return {
         "wallet_balance_kobo": wallet.balance_kobo,
         "is_frozen": bool(wallet.is_frozen),
+        "frozen_reason": wallet.frozen_reason, "frozen_by_system": bool(wallet.frozen_by_system),
         "commission_balance_kobo": int(getattr(target, "commission_balance_kobo", 0) or 0),
     }
 

@@ -1,4 +1,5 @@
 import { isPlayApp } from '@/lib/playApp'
+import { getSessionId } from './analyticsSession'
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { idempotencyKey } from './utils'
 import { friendlyError } from './errorText'
@@ -44,6 +45,8 @@ export const api = axios.create({
 // ── No connection at all: fail at once, with the plain "No internet connection" message ──
 // (instead of hanging for the full timeout and then showing whatever the browser reports).
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  const sid = getSessionId()
+  if (sid) config.headers.set('X-MonieKing-Session', sid)
   if (typeof navigator !== 'undefined' && navigator.onLine === false && !(config as { _allowOffline?: boolean })._allowOffline) {
     return Promise.reject(new AxiosError('No internet connection', AxiosError.ERR_NETWORK, config))
   }
@@ -88,6 +91,25 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 let refreshInFlight: Promise<boolean | 'offline'> | null = null
 let redirectingToLogin = false
 
+/** The server's own health page (it lives at the site root, not under /api/v1). */
+export function healthUrl(): string {
+  const base = api.defaults.baseURL ?? '/api/v1'
+  try { return new URL('/health', new URL(base, window.location.origin)).toString() } catch { return '/health' }
+}
+
+/**
+ * One request failing without any answer does NOT mean the server is down: it can be that single request (blocked, slow, cut off).
+ * So before the app says "can't reach MonieKing", it asks the server's health page. Any answer at all means the server is fine.
+ */
+let confirming: Promise<void> | null = null
+function confirmServerDown() {
+  if (confirming) return
+  confirming = axios.get(healthUrl(), { timeout: 6000, withCredentials: false, validateStatus: () => true })
+    .then(() => undefined)                                            // it answered: the server is reachable
+    .catch(() => { useServerHealthStore.getState().setDown(true) })   // it did not: now it is a real finding
+    .finally(() => { setTimeout(() => { confirming = null }, 3000) })
+}
+
 // 'offline' = we could not even reach the server to ask. That is NOT the same as "the session is over": the person
 // must not be signed out just because the connection dropped for a moment.
 async function tryRefresh(): Promise<boolean | 'offline'> {
@@ -109,13 +131,13 @@ api.interceptors.response.use(
     // "Server unreachable" is only a finding when the phone itself says it is online. With no connection the app just
     // says so (see ConnectionBanner) and keeps showing what it has.
     if ((error.code === 'ERR_NETWORK' || (!error.response && error.code !== 'ECONNABORTED')) && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
-      useServerHealthStore.getState().setDown(true)
+      confirmServerDown()
     }
 
     // Directors switched maintenance on: show the maintenance screen right away.
     const d: any = error.response?.data?.detail
     if (error.response?.status === 503 && d && typeof d === 'object' && d.code === 'maintenance') {
-      useMaintenanceStore.getState().set({ on: true, message: d.message ?? '', eta: d.eta ?? null })
+      useMaintenanceStore.getState().set({ on: true, message: d.message ?? '', eta: d.eta ?? null, kind: d.kind === 'soft' ? 'soft' : 'hard' })
     }
 
     // Services need KYC: show the "Complete your KYC" box instead of a raw error.

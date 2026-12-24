@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { WalletFreezeCard } from '@/features/customers/WalletFreezeCard'
 import { useParams, useNavigate } from 'react-router-dom'
 import { AnimatePresence } from 'framer-motion'
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Coins, MoreVertical, MapPin, Phone, MessageSquare, ChevronRight, Scale, UserRound, Settings2 } from 'lucide-react'
@@ -122,6 +123,8 @@ export default function CustomerOverviewPage() {
           <MoreVertical className="w-4 h-4 text-green-700 dark:text-night-100" />
         </button>
       </header>
+
+      <div className="px-4"><WalletFreezeCard customerId={customerId!} /></div>
 
       <div className="flex-1 overflow-y-auto px-4 pb-safe-nav">
         {/* Profile card */}

@@ -3,6 +3,8 @@ and verify their NIN for them. Joining, paying in, withdrawing, loans and the te
 /coop endpoints with the header `X-Acting-As: <customer id>` (see app/coop/acting.py)."""
 import logging
 import re
+import uuid
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -47,18 +49,35 @@ def _row(u: User, m: CoopMember | None, balance: int) -> dict:
     }
 
 
+def _eligible(officer: User):
+    """Customers of the officer's zone she can run the cooperative for: she registered them, or she was added to help them."""
+    return and_(User.role == UserRole.CUSTOMER, User.deleted_at.is_(None), User.zone_id == officer.zone_id,
+                or_(User.is_manual_customer.is_(True), User.coop_officer_id == officer.id))
+
+
+def _not_listed(officer: User):
+    return and_(User.role == UserRole.CUSTOMER, User.deleted_at.is_(None), User.zone_id == officer.zone_id,
+                User.is_manual_customer.is_(False), or_(User.coop_officer_id.is_(None), User.coop_officer_id != officer.id))
+
+
+def _like(q: Optional[str]):
+    term = f"%{(q or '').strip()}%"
+    return or_(User.full_name.ilike(term), User.registered_name.ilike(term), User.phone_number.ilike(term))
+
+
 @router.get("/customers")
 async def customers(officer: OfficerOnly, q: Optional[str] = Query(None, max_length=60), limit: int = Query(40, ge=1, le=100),
                     offset: int = Query(0, ge=0), db: AsyncSession = Depends(get_db)):
-    """The cash customers in the officer's zone, with where each stands in the cooperative."""
+    """The customers in the officer's zone she can run the cooperative for, with where each one stands. `not_listed_total` counts the
+    zone customers who are not in this list (they signed up on their own); the app shows them in their own section."""
     await _open(db)
     if not officer.zone_id:
-        return {"items": [], "total": 0}
-    cond = and_(User.role == UserRole.CUSTOMER, User.is_manual_customer.is_(True), User.deleted_at.is_(None), User.zone_id == officer.zone_id)
+        return {"items": [], "total": 0, "not_listed_total": 0, "zone_total": 0}
+    cond = _eligible(officer)
     if q and q.strip():
-        term = f"%{q.strip()}%"
-        cond = and_(cond, or_(User.full_name.ilike(term), User.registered_name.ilike(term), User.phone_number.ilike(term)))
+        cond = and_(cond, _like(q))
     total = (await db.execute(select(func.count()).select_from(User).where(cond))).scalar_one()
+    not_listed = (await db.execute(select(func.count()).select_from(User).where(_not_listed(officer)))).scalar_one()
     users = (await db.execute(select(User).where(cond).order_by(func.lower(func.coalesce(User.registered_name, User.full_name))).limit(limit).offset(offset))).scalars().all()
     ids = [u.id for u in users]
     members = {m.user_id: m for m in (await db.execute(select(CoopMember).where(CoopMember.user_id.in_(ids)))).scalars().all()} if ids else {}
@@ -69,7 +88,86 @@ async def customers(officer: OfficerOnly, q: Optional[str] = Query(None, max_len
                                  .where(CoopJournal.ledger == "contribution", CoopJournal.member_id.in_([m.id for m in members.values()]))
                                  .group_by(CoopJournal.member_id))).all()
         bal = {mid: int(v) for mid, v in rows}
-    return {"total": total, "items": [_row(u, members.get(u.id), bal.get(members[u.id].id, 0) if u.id in members else 0) for u in users]}
+    return {"total": total, "not_listed_total": not_listed, "zone_total": total + not_listed,
+            "items": [{**_row(u, members.get(u.id), bal.get(members[u.id].id, 0) if u.id in members else 0), "own_account": not u.is_manual_customer} for u in users]}
+
+
+_WHY = {
+    "own_account": "Signed up on their own, so they have their own login. You can add them to your list if they are with you.",
+    "other_officer": "Another officer already looks after their cooperative. Ask a director to move them.",
+}
+
+
+@router.get("/others")
+async def not_listed(officer: OfficerOnly, q: Optional[str] = Query(None, max_length=60), limit: int = Query(40, ge=1, le=100),
+                     offset: int = Query(0, ge=0), db: AsyncSession = Depends(get_db)):
+    """Zone customers who are NOT in the officer's cooperative list, each with the reason, and whether she can add them."""
+    await _open(db)
+    if not officer.zone_id:
+        return {"items": [], "total": 0}
+    cond = _not_listed(officer)
+    if q and q.strip():
+        cond = and_(cond, _like(q))
+    total = (await db.execute(select(func.count()).select_from(User).where(cond))).scalar_one()
+    users = (await db.execute(select(User).where(cond).order_by(func.lower(User.full_name)).limit(limit).offset(offset))).scalars().all()
+    ids = [u.id for u in users]
+    members = {m.user_id: m for m in (await db.execute(select(CoopMember).where(CoopMember.user_id.in_(ids)))).scalars().all()} if ids else {}
+    items = []
+    for u in users:
+        reason = "other_officer" if u.coop_officer_id else "own_account"
+        m = members.get(u.id)
+        items.append({"id": str(u.id), "name": u.full_name, "phone": u.phone_number, "reason": reason, "reason_text": _WHY[reason],
+                      "can_add": reason == "own_account", "is_member": bool(m and m.status == "active"), "nin_verified": bool(u.nin_linked)})
+    return {"total": total, "items": items}
+
+
+class TakeOnBody(BaseModel):
+    customer_present: bool = False
+
+
+@router.post("/customers/{customer_id}/take-on")
+@limiter.limit("30/minute")
+async def take_on(request: Request, customer_id: str, body: TakeOnBody, officer: OfficerOnly, db: AsyncSession = Depends(get_db)):
+    """Add a customer who signed up on their own to the officer's cooperative list. The customer stays in full control of their own
+    account: the officer can join them, pay in and withdraw for them, never take loans or guarantees or change their details."""
+    await _open(db)
+    try:
+        cid = uuid.UUID(customer_id)
+    except ValueError:
+        raise CoopError("Customer not found", 404)
+    u = await db.get(User, cid)
+    if u is None or u.role != UserRole.CUSTOMER or u.deleted_at is not None or not officer.zone_id or u.zone_id != officer.zone_id:
+        raise CoopError("Customer not found in your zone", 404)
+    if u.is_manual_customer or u.coop_officer_id == officer.id:
+        return {"ok": True}                                         # already in her list
+    if u.coop_officer_id is not None:
+        raise CoopError("Another officer already looks after this customer's cooperative. Ask a director to move them.", 409, "other_officer")
+    if not body.customer_present:
+        raise CoopError("Confirm that the customer is with you and agrees to this.", 400, "customer_not_present")
+    u.coop_officer_id, u.coop_officer_linked_at = officer.id, datetime.now(timezone.utc)
+    await log_action(db, actor_id=officer.id, action="coop.officer_added_customer", entity_type="user", entity_id=str(u.id),
+                     new_value={"officer": str(officer.id), "customer_present": True})
+    await send_notification(db, user_id=u.id, title="Your officer can help with your cooperative",
+                            body=f"{officer.full_name} was added to help with your cooperative: joining, paying in and withdrawing. You stay in full control of your account.",
+                            type=NotificationType.INFO)
+    await db.flush()
+    return {"ok": True}
+
+
+@router.delete("/customers/{customer_id}/take-on")
+async def release(customer_id: str, officer: OfficerOnly, db: AsyncSession = Depends(get_db)):
+    """Take a customer off the officer's list again (only the ones she added, never the ones she registered)."""
+    await _open(db)
+    try:
+        u = await db.get(User, uuid.UUID(customer_id))
+    except ValueError:
+        u = None
+    if u is None or u.coop_officer_id != officer.id:
+        raise CoopError("Customer not found", 404)
+    u.coop_officer_id, u.coop_officer_linked_at = None, None
+    await log_action(db, actor_id=officer.id, action="coop.officer_released_customer", entity_type="user", entity_id=str(u.id), new_value={"officer": str(officer.id)})
+    await db.flush()
+    return {"ok": True}
 
 
 @router.get("/customers/{customer_id}")
@@ -87,7 +185,8 @@ async def customer(customer_id: str, officer: OfficerOnly, db: AsyncSession = De
         "bank": ({"bank_name": u.bank_name, "bank_code": u.bank_code, "account_number": u.account_number, "account_name": u.account_name}
                  if u.account_number else None),
         "coop_bank": bank.as_dict(b),
-        "can_edit": u.officer_edit_locked_at is None,
+        "own_account": acting.has_own_account(u), "loans_allowed": not acting.has_own_account(u),
+        "can_edit": u.officer_edit_locked_at is None and not acting.has_own_account(u),
         "logins_left": max(acting.SELF_LOGINS_TO_LOCK - int(u.self_login_count or 0), 0),
         "rules": {"registration_min_kobo": int(rules.get("registration_min_kobo")), "membership_fee_kobo": int(rules.get("membership_fee_kobo")),
                   "membership_fee_timing": rules.get("membership_fee_timing"), "nin_required": bool(rules.get("nin_required"))},
@@ -121,6 +220,8 @@ async def edit_details(request: Request, customer_id: str, body: DetailsBody, of
     after that the details are theirs. The customer sees everything on their first sign-in and can change it."""
     await _open(db)
     u = await acting.managed_customer(db, officer, customer_id)
+    if acting.has_own_account(u):
+        raise CoopError("This customer has their own app account, so they change their details in their own app.", 403, "customer_own_account")
     if acting.is_locked(u):
         raise CoopError("This customer now signs in on their own, so their details are theirs to change.", 403, "customer_took_over")
     from app.services.pin_service import check_pin
@@ -187,6 +288,8 @@ async def nin_preview(request: Request, customer_id: str, body: NinBody, officer
     from app.verification.normalize import mask_id
     await _open(db)
     u = await acting.managed_customer(db, officer, customer_id)
+    if acting.has_own_account(u):
+        raise CoopError("This customer has their own app account, so they verify their NIN in their own app.", 403, "customer_own_account")
     if u.nin_linked or u.bvn_linked:
         raise HTTPException(status_code=409, detail="This customer is already verified.")
     if acting.is_locked(u):
@@ -209,6 +312,8 @@ async def nin_confirm(request: Request, customer_id: str, body: NinConfirmBody, 
     from app.verification.normalize import InputError, normalize_inputs
     await _open(db)
     u = await acting.managed_customer(db, officer, customer_id)
+    if acting.has_own_account(u):
+        raise CoopError("This customer has their own app account, so they verify their NIN in their own app.", 403, "customer_own_account")
     if u.nin_linked or u.bvn_linked:
         raise HTTPException(status_code=409, detail="This customer is already verified.")
     if acting.is_locked(u):

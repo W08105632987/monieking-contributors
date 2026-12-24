@@ -59,6 +59,61 @@ async def _get(db: AsyncSession, alert_id: uuid.UUID) -> SystemAlert:
     return a
 
 
+class GuardBody(BaseModel):
+    mode: str
+
+
+@router.get("/fund-guard")
+async def fund_guard_mode(director: DirectorOnly, db: AsyncSession = Depends(get_db)):
+    """The automatic protection against money that reaches a wallet without a legitimate source: off, alert only, or alert and freeze."""
+    from app.services import fund_guard
+    return {"mode": await fund_guard.mode(db), "modes": list(fund_guard.MODES)}
+
+
+@router.put("/fund-guard")
+async def set_fund_guard_mode(body: GuardBody, director: DirectorOnly, db: AsyncSession = Depends(get_db)):
+    from app.services import fund_guard
+    from app.services.settings_service import set_config_value
+    from app.utils.audit import log_action
+    if body.mode not in fund_guard.MODES:
+        raise HTTPException(status_code=422, detail="Choose off, alert or freeze")
+    old = await fund_guard.mode(db)
+    await set_config_value(db, key=fund_guard.MODE_KEY, value=body.mode, updated_by=director.id)
+    await log_action(db, actor_id=director.id, action="fund_guard.mode_changed", entity_type="setting", entity_id=fund_guard.MODE_KEY, old_value={"mode": old}, new_value={"mode": body.mode})
+    return {"mode": body.mode}
+
+
+@router.get("/{alert_id}")
+async def alert_page(alert_id: uuid.UUID, director: DirectorOnly, db: AsyncSession = Depends(get_db)):
+    """Everything about ONE alert for its own page: what it means, why it matters, what to do, the evidence, and the actions."""
+    from app.services import alert_detail as AD
+    a = await _get(db, alert_id)
+    return {**_row(a), "guide": AD.guide_for(a), "evidence": await AD.evidence(db, a), "actions": AD.actions_for(a)}
+
+
+class ActionBody(BaseModel):
+    references: list[str] = []
+
+
+@router.post("/{alert_id}/actions/{action}")
+async def alert_action(alert_id: uuid.UUID, action: str, body: ActionBody, director: DirectorOnly, db: AsyncSession = Depends(get_db)):
+    from app.services import alert_detail as AD
+    a = await _get(db, alert_id)
+    allowed = {x["key"] for x in AD.actions_for(a)}
+    if action not in allowed:
+        raise HTTPException(status_code=404, detail="That action does not apply to this alert")
+    if action == "recheck_settlements":
+        res = await AD.recheck_settlements(db, director)
+    elif action == "confirm_settled":
+        if not body.references:
+            raise HTTPException(status_code=422, detail="Select the payments you have confirmed on your Monnify statement.")
+        res = await AD.confirm_settled(db, director, body.references)
+    else:
+        res = await AD.recheck_generic(db, a)
+    await db.refresh(a)
+    return {"result": res, "status": a.status}
+
+
 @router.post("/{alert_id}/acknowledge")
 async def acknowledge(alert_id: uuid.UUID, director: DirectorOnly, db: AsyncSession = Depends(get_db)):
     a = await _get(db, alert_id)

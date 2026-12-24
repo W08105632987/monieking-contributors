@@ -15,6 +15,7 @@ class WalletResponse(BaseModel):
     virtual_account_bank:  Optional[str]
     virtual_account_name:  Optional[str] = None
     is_frozen:             bool
+    frozen_reason:         Optional[str] = None
     created_at:            datetime
 
 

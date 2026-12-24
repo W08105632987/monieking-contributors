@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { Clock, RefreshCw, ShieldCheck, Wrench } from 'lucide-react'
+import { LogOut } from 'lucide-react'
 import { useMaintenanceStore } from '@/store/maintenance.store'
+import { useAuthStore } from '@/store/auth.store'
+import { EASE_OUT } from '@/lib/motion'
 import { api } from '@/lib/api'
 
 const left = (eta: string | null, now: number) => {
@@ -23,8 +26,7 @@ function Gear({ size, x, y, dur, rev, tone }: { size: number; x: number; y: numb
   )
 }
 
-/** Shown to customers, officers and service workers while directors have maintenance switched on. */
-export function MaintenanceModeScreen() {
+function HardScreen() {
   const { message, eta, startedAt } = useMaintenanceStore()
   const [now, setNow] = useState(Date.now())
   const [checking, setChecking] = useState(false)
@@ -64,4 +66,55 @@ export function MaintenanceModeScreen() {
       </motion.div>
     </div>
   )
+}
+
+
+const GRACE_S = 45
+
+/** The "please log out" kind of maintenance: everyone signed in is asked to leave, with a countdown, then signed out for them. */
+function SoftScreen() {
+  const { message } = useMaintenanceStore()
+  const [left, setLeft] = useState(GRACE_S)
+  const [busy, setBusy] = useState(false)
+  const out = async () => {
+    if (busy) return
+    setBusy(true)
+    try { await api.post('/auth/logout', undefined, { timeout: 5000 }) } catch { /* cookies are cleared on the server either way; sign out here regardless */ }
+    useAuthStore.getState().logout()
+    window.location.replace('/auth/login')
+  }
+  useEffect(() => {
+    if (left <= 0) { void out(); return }
+    const t = setTimeout(() => setLeft((n) => n - 1), 1000)
+    return () => clearTimeout(t)
+  }, [left]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-green-900 via-green-800 to-green-950 px-6 text-center text-white"
+      style={{ paddingTop: 'max(1.5rem, env(safe-area-inset-top))', paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}>
+      <div aria-hidden className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(60% 40% at 20% 15%, rgba(52,211,153,0.22), transparent 70%), radial-gradient(55% 35% at 85% 85%, rgba(251,191,36,0.16), transparent 70%)' }} />
+      <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0, transition: { duration: 0.4, ease: EASE_OUT } }} className="relative z-10 flex max-w-sm flex-col items-center">
+        <span className="mb-6 flex h-20 w-20 items-center justify-center rounded-full bg-white/15"><Wrench className="h-9 w-9" /></span>
+        <h1 className="text-2xl font-extrabold leading-tight">MonieKing is under maintenance</h1>
+        <p className="mt-3 text-base font-bold text-amber-200">Please log out now.</p>
+        <p className="mt-2 text-sm leading-relaxed text-green-100">{message || 'Everything you were doing will resume afterwards. Your money, cards and records are safe.'}</p>
+        <div className="mt-7 w-full">
+          <div className="h-1.5 overflow-hidden rounded-full bg-white/15" role="progressbar" aria-valuemin={0} aria-valuemax={GRACE_S} aria-valuenow={left}>
+            <div className="h-full origin-left rounded-full bg-gradient-to-r from-amber-300 to-emerald-300" style={{ transform: `scaleX(${left / GRACE_S})`, transition: 'transform 1s linear' }} />
+          </div>
+          <p className="mt-2 text-xs font-semibold text-green-200">We will sign you out in {left}s</p>
+        </div>
+        <button onClick={out} disabled={busy} className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-4 text-sm font-extrabold text-green-900 shadow-lg active:scale-[0.98] transition-transform disabled:opacity-60">
+          <LogOut className="h-4 w-4" />{busy ? 'Signing out…' : 'Log out now'}
+        </button>
+        <p className="mt-4 flex items-center gap-1.5 text-[11px] text-green-200"><ShieldCheck className="h-3.5 w-3.5 text-emerald-300" />Sign in again once we are back.</p>
+      </motion.div>
+    </div>
+  )
+}
+
+/** Shown to customers, officers and service workers while directors have maintenance switched on. */
+export function MaintenanceModeScreen() {
+  const kind = useMaintenanceStore((s) => s.kind)
+  return kind === 'soft' ? <SoftScreen /> : <HardScreen />
 }

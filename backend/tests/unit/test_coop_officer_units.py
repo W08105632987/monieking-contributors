@@ -50,3 +50,30 @@ def test_presence_attestation_rules():
     assert acting.PRESENT_HEADER == "x-customer-present"
     assert "/coop/contributions" in acting.NO_PRESENCE_NEEDED and "/coop/sms" in acting.NO_PRESENCE_NEEDED
     assert "/coop/join" not in acting.NO_PRESENCE_NEEDED and "/coop/withdrawals" not in acting.NO_PRESENCE_NEEDED
+
+
+def _u(role="customer", zone="z1", manual=False, link=None, deleted=None):
+    from app.models.user import UserRole
+    return NS(role=UserRole.CUSTOMER if role == "customer" else UserRole.OFFICER, zone_id=zone, is_manual_customer=manual,
+              coop_officer_id=link, deleted_at=deleted, id="c1")
+
+
+def test_officer_covers_registered_customers_and_ones_she_was_added_to_help_but_only_in_her_zone():
+    officer = NS(id="o1", zone_id="z1")
+    assert acting.can_manage(officer, _u(manual=True))
+    assert acting.can_manage(officer, _u(manual=False, link="o1"))
+    assert not acting.can_manage(officer, _u(manual=False))                  # signed up on their own, not added
+    assert not acting.can_manage(officer, _u(manual=False, link="o2"))       # another officer's
+    assert not acting.can_manage(officer, _u(manual=True, zone="z2"))        # other zone
+    assert not acting.can_manage(officer, _u(manual=True, deleted="x"))
+    assert not acting.can_manage(NS(id="o1", zone_id=None), _u(manual=True))
+
+
+def test_loans_guarantees_stay_with_customers_who_have_their_own_account():
+    assert acting.own_account_blocked("/api/v1/coop/loans", "POST")
+    assert acting.own_account_blocked("/api/v1/coop/loans/abc/accept", "POST")
+    assert acting.own_account_blocked("/api/v1/coop/invites/abc/sign", "POST")
+    assert acting.own_account_blocked("/api/v1/coop/pool", "PUT")
+    assert not acting.own_account_blocked("/api/v1/coop/loans/abc/repay", "POST")   # paying a loan back is just paying in
+    assert not acting.own_account_blocked("/api/v1/coop/loans", "GET")
+    assert not acting.own_account_blocked("/api/v1/coop/join", "POST")
