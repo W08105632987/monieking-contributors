@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, Eye, Users, MousePointerClick } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
+import { PeopleSection } from '@/features/metrics/PeopleSection'
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -58,15 +59,6 @@ export default function LiveMetricsPage() {
     },
   })
 
-  const { data: visitors } = useQuery({
-    queryKey: ['director-visitors', range],
-    queryFn: async () => {
-      const params = new URLSearchParams()
-      if (range === 'today') params.set('today', 'true')
-      else { if (start_date) params.set('start_date', start_date); if (end_date) params.set('end_date', end_date) }
-      return (await api.get<{ visitors: any[]; registered: number; anonymous: number }>(`/analytics/visitors?${params}`)).data
-    },
-  })
 
   return (
     <div className="min-h-dvh flex flex-col bg-green-50 dark:bg-night-800">
@@ -154,26 +146,7 @@ export default function LiveMetricsPage() {
                 ))}
               </div>
             </div>
-            <div className="bg-white dark:bg-night-700 rounded-2xl border border-green-100 dark:border-night-600 shadow-card p-4 mt-4">
-              <p className="text-green-900 dark:text-white font-bold text-sm">Who visited</p>
-              <p className="text-[11px] text-green-600 dark:text-night-300 mb-3">
-                {visitors ? `${visitors.registered} signed in · ${visitors.anonymous} not registered` : 'Loading…'}
-              </p>
-              <ul className="divide-y divide-green-100 dark:divide-night-600">
-                {(visitors?.visitors ?? []).map((v) => (
-                  <li key={v.session_id + v.last_seen} className="py-2 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className={cn('text-sm font-semibold truncate', v.registered ? 'text-green-900 dark:text-white' : 'text-green-500 dark:text-night-300')}>{v.name}</p>
-                      <p className="text-[11px] text-green-600 dark:text-night-300 truncate">
-                        {v.registered ? `${v.phone_number ?? ''} · ${String(v.role).replace('_', ' ')}` : 'Visitor'} · {v.events} actions
-                      </p>
-                    </div>
-                    <span className="text-[11px] text-green-600 dark:text-night-300 flex-shrink-0">{new Date(v.last_seen).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                  </li>
-                ))}
-                {visitors && visitors.visitors.length === 0 && <li className="py-3 text-sm text-green-600 dark:text-night-300">No visitors in this period.</li>}
-              </ul>
-            </div>
+            <PeopleSection range={range} />
           </>
         )}
       </div>

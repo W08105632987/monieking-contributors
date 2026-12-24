@@ -8,9 +8,9 @@ import { useAdmin } from './dapi'
 import ApprovalsTab from './ApprovalsTab'
 import SettingsTab from './SettingsTab'
 import PeopleTab from './PeopleTab'
-import { AuditTab, CasesTab, MoneyTab, PayoutsTab, RequestsTab, RolesTab, YearEndTab } from './MoreTabs'
+import { AuditTab, CasesTab, MoneyTab, OfficersTab, PayoutsTab, RequestsTab, RolesTab, YearEndTab } from './MoreTabs'
 
-const TABS = [['overview', 'Overview'], ['approvals', 'Approvals'], ['payouts', 'Payouts'], ['requests', 'Requests'], ['cases', 'Cases'], ['yearend', 'Year end'], ['money', 'Money'], ['people', 'People'], ['roles', 'Roles'], ['settings', 'Rules'], ['audit', 'Audit'], ['tools', 'Test tools']] as const
+const TABS = [['overview', 'Overview'], ['approvals', 'Approvals'], ['payouts', 'Payouts'], ['requests', 'Requests'], ['cases', 'Cases'], ['yearend', 'Year end'], ['money', 'Money'], ['people', 'People'], ['officers', 'Officers'], ['roles', 'Roles'], ['settings', 'Rules'], ['audit', 'Audit'], ['tools', 'Test tools']] as const
 
 export default function DirectorCoopPage() {
   const nav = useNavigate()
@@ -35,6 +35,7 @@ export default function DirectorCoopPage() {
       {tab === 'roles' && <RolesTab />}
       {tab === 'audit' && <AuditTab />}
       {tab === 'people' && <PeopleTab />}
+      {tab === 'officers' && <OfficersTab />}
       {tab === 'settings' && <SettingsTab />}
       {tab === 'tools' && <Tools ov={ov} onMember={() => nav('/coop')} />}
     </CoopPage>

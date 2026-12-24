@@ -24,7 +24,7 @@ celery_app = Celery(
     "monieking",
     broker=settings.REDIS_URL,
     backend=settings.REDIS_URL,
-    include=["app.tasks.pricing", "app.tasks.health_monitor", "app.tasks.verification_purge", "app.tasks.job_expiry", "app.tasks.provider_poll", "app.tasks.food_conversion", "app.tasks.bill_resolver", "app.tasks.vtu_sync", "app.tasks.funds_watch", "app.tasks.log_retention", "app.tasks.bill_recon", "app.tasks.supplier_probe", "app.tasks.groups_daily"],
+    include=["app.tasks.pricing", "app.tasks.health_monitor", "app.tasks.verification_purge", "app.tasks.job_expiry", "app.tasks.provider_poll", "app.tasks.food_conversion", "app.tasks.bill_resolver", "app.tasks.vtu_sync", "app.tasks.funds_watch", "app.tasks.log_retention", "app.tasks.bill_recon", "app.tasks.supplier_probe", "app.tasks.groups_daily", "app.tasks.fund_guard"],
 )
 
 celery_app.conf.update(
@@ -108,6 +108,11 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.funds_watch.auto_close_day",
         # Every 5 minutes: closes today's books once the time a director set has passed (does nothing while the switch is off).
         "schedule": crontab(minute="*/5"),
+    },
+    "fund-guard-scan": {
+        "task": "app.tasks.fund_guard.scan",
+        # Every minute: money that reached a wallet with no legitimate source (see services/fund_guard.py). Alert-only unless a director chose freeze.
+        "schedule": 60.0,
     },
     "watch-monnify-settlement": {
         "task": "app.tasks.funds_watch.watch_settlement",

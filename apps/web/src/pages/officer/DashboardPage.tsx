@@ -1,4 +1,5 @@
 import { sheetMotion } from '@/lib/motion'
+import { SeasonalBanner } from '@/components/ui/SeasonalBanner'
 import { FeatureBanners } from '@/components/dashboard/FeatureBanners'
 import { useState, useEffect } from 'react'
 import { Avatar } from '@/components/ui/Avatar'
@@ -222,6 +223,7 @@ export default function OfficerDashboardPage() {
       </header>
 
       <div className="flex-1 overflow-y-auto pb-safe-nav px-4">
+        <SeasonalBanner role="officer" />
         <SetupChecklist />
         <FeatureBanners />
 

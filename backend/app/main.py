@@ -113,7 +113,12 @@ app.add_middleware(
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "Accept", "Accept-Language", "Idempotency-Key", "X-MonieKing-Client", "X-Requested-With"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Accept-Language", "Idempotency-Key", "X-MonieKing-Client", "X-Requested-With",
+                   # An officer acting for a customer in the cooperative. Without these two the browser blocks the request before it is sent
+                   # ("network error"), which made the app think the server was down.
+                   "X-Acting-As", "X-Customer-Present",
+                   # the app's analytics session id, so the server-side access log and the browser tracker describe the same visitor
+                   "X-MonieKing-Session"],
     expose_headers=["Content-Disposition", "Retry-After"],
     max_age=600,
 )
@@ -210,6 +215,10 @@ install_error_counter()
 # Director journal: records every state-changing action by a director/admin (see core/journal.py).
 from app.core.journal import JournalMiddleware
 app.add_middleware(JournalMiddleware)
+
+# Server-side access log: every login attempt, every state-changing request, every first visit, and signed-in presence (see core/access_log.py).
+from app.core.access_log import AccessLogMiddleware
+app.add_middleware(AccessLogMiddleware)
 
 # ── Real client IP behind the proxy + request size cap. Added LAST so they run FIRST (outermost). ──
 from app.core.client_ip import TrustedProxyMiddleware

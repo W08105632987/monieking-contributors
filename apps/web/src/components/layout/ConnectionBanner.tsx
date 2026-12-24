@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { CloudOff, Wifi, WifiOff } from 'lucide-react'
-import { api } from '@/lib/api'
+import axios from 'axios'
+import { healthUrl } from '@/lib/api'
 import { queryClient } from '@/lib/queryClient'
 import { EASE_OUT } from '@/lib/motion'
 import { useServerHealthStore } from '@/store/serverHealth.store'
@@ -32,20 +33,25 @@ export function ConnectionBanner() {
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off) }
   }, [])
 
-  // Remember that we were in a bad state, so the "Back online" note shows only after a real recovery.
+  // Remember that we were in a bad state, so "Back online" shows only after a real recovery.
   useEffect(() => {
     if (mode === 'offline' || mode === 'unreachable') { wasBad.current = true; setBack(false); return }
     if (mode === null && wasBad.current) {
       wasBad.current = false
       setBack(true)
       queryClient.invalidateQueries({ refetchType: 'active' })   // catch up with anything missed
-      const t = setTimeout(() => setBack(false), 2200)
-      return () => clearTimeout(t)
     }
   }, [mode])
 
+  // "Back online" is good news, not a status: it slides away by itself. (Its own timer, so nothing else can cancel it.)
+  useEffect(() => {
+    if (!back) return
+    const t = setTimeout(() => setBack(false), 1800)
+    return () => clearTimeout(t)
+  }, [back])
+
   const probe = useCallback(async () => {
-    try { await api.get('/health', { timeout: 6000 }); setDown(false) } catch { /* still unreachable: try again shortly */ }
+    try { await axios.get(healthUrl(), { timeout: 6000, withCredentials: false, validateStatus: () => true }); setDown(false) } catch { /* still unreachable: try again shortly */ }
   }, [setDown])
 
   // While the server will not answer, knock quietly every few seconds.

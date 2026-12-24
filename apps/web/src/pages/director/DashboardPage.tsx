@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import { SeasonalBanner } from '@/components/ui/SeasonalBanner'
 import { Eye, EyeOff } from 'lucide-react'
 import { FitAmount } from '@/components/ui/FitAmount'
 import { useBalanceVisibility } from '@/hooks/useBalanceVisibility'
@@ -194,6 +195,7 @@ export default function DirectorDashboardPage() {
       </header>
 
       <div className="flex-1 overflow-y-auto pb-safe-nav px-4">
+        <SeasonalBanner role="director" />
         <SetPinPrompt />
         <AlertsBanner />
         <OfficerClassifyBanner />

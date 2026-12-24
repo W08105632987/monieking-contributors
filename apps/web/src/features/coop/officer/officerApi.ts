@@ -16,7 +16,10 @@ export interface OfficerRules { registration_min_kobo: number; membership_fee_ko
 export interface OfficerCustomerRow {
   id: string; name: string; phone: string | null; nin_verified: boolean; locked: boolean
   is_member: boolean; member_status: string | null; restricted: boolean; balance_kobo: number; self_login_count: number
+  own_account?: boolean
 }
+
+export interface OfficerOther { id: string; name: string; phone: string | null; reason: 'own_account' | 'other_officer'; reason_text: string; can_add: boolean; is_member: boolean; nin_verified: boolean }
 
 export interface OfficerCustomerDetail extends OfficerCustomerRow {
   verified_name: string | null; email: string | null; state_of_residence: string | null
@@ -24,6 +27,7 @@ export interface OfficerCustomerDetail extends OfficerCustomerRow {
   bank: { bank_name: string; bank_code: string; account_number: string; account_name: string } | null
   coop_bank: { bank_name: string | null; account_number: string; account_name: string; name_match: boolean } | null
   can_edit: boolean; logins_left: number; rules: OfficerRules
+  own_account?: boolean; loans_allowed?: boolean
 }
 
 export type ActingMember = MemberSummary
@@ -40,11 +44,17 @@ const as = (id: string, extra?: Record<string, string>) => ({ headers: { 'X-Acti
 const asPresent = (id: string, extra?: Record<string, string>) => as(id, { 'X-Customer-Present': '1', ...extra })
 
 /* ───────── reads ───────── */
-export const useOfficerCustomers = (q: string) => useQuery<{ total: number; items: OfficerCustomerRow[] }>({
+export const useOfficerCustomers = (q: string) => useQuery<{ total: number; not_listed_total: number; zone_total: number; items: OfficerCustomerRow[] }>({
   queryKey: [ROOT, 'list', q],
   queryFn: async () => (await api.get('/coop/officer/customers', { params: { q: q || undefined, limit: 60 } })).data,
   placeholderData: (prev) => prev,
   staleTime: 10_000,
+})
+
+export const useOfficerOthers = (q: string, enabled: boolean) => useQuery<{ total: number; items: OfficerOther[] }>({
+  queryKey: [ROOT, 'others', q], enabled,
+  queryFn: async () => (await api.get('/coop/officer/others', { params: { q: q || undefined, limit: 60 } })).data,
+  placeholderData: (prev) => prev,
 })
 
 export const useOfficerCustomer = (id?: string) => useQuery<OfficerCustomerDetail>({

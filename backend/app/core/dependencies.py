@@ -187,6 +187,8 @@ async def get_current_user(
             detail="USER_NOT_IN_PLATFORM",
         )
 
+    request.scope.setdefault("state", {})["access_user"] = str(user.id)   # for the server-side access log (core/access_log.py)
+
     if user.status == "suspended":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is suspended")
 
@@ -198,7 +200,7 @@ async def get_current_user(
         st = await maintenance.state(db)
         if st["on"]:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                                detail={"code": "maintenance", "message": st["message"], "eta": st["eta"]})
+                                detail={"code": "maintenance", "message": st["message"], "eta": st["eta"], "kind": st["kind"]})
 
     # Director journal: mark this request as made by a director/admin so core/journal.py records it.
     if role in ("director", "admin"):

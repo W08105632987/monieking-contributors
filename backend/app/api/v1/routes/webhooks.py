@@ -22,6 +22,7 @@ from app.services import wallet_events
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 from app.models.funding_fee import FundingRecord
+from app.services.fund_guard import funding_authority
 from app.services.funding_fees import fee_for, get_settings as get_fee_settings
 
 logger = logging.getLogger(__name__)
@@ -213,16 +214,17 @@ async def monnify_payment_webhook(
         async with db.begin_nested():
             # Two honest lines in the customer's history: the FULL amount they sent comes in, then the fee goes out as its
             # own line under the name the director chose (default "NIPPS charge"). Nothing is hidden inside a smaller credit.
-            await credit_wallet(
-                db,
-                wallet=       wallet,
-                amount_kobo=  event.amount_kobo,
-                category=     TxCategory.WALLET_FUNDING,
-                reference=    event.transaction_reference,
-                description=  f"Monnify deposit — {event.transaction_reference}",
-                initiated_by= wallet.owner_id,
-                related_entity_type="wallet_funding",
-            )
+            with funding_authority("monnify"):     # the Monnify signature was verified before we got here
+                await credit_wallet(
+                    db,
+                    wallet=       wallet,
+                    amount_kobo=  event.amount_kobo,
+                    category=     TxCategory.WALLET_FUNDING,
+                    reference=    event.transaction_reference,
+                    description=  f"Monnify deposit — {event.transaction_reference}",
+                    initiated_by= wallet.owner_id,
+                    related_entity_type="wallet_funding",
+                )
             if customer_fee:
                 await debit_wallet(
                     db,

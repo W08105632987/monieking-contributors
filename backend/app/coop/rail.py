@@ -60,5 +60,7 @@ async def credit_member(db: AsyncSession, rules: Rules, user_id: uuid.UUID, amou
     from app.models.wallet import TxCategory
     from app.services.wallet_service import credit_wallet, get_or_create_wallet
     wallet = await get_or_create_wallet(db, user_id)
-    await credit_wallet(db, wallet=wallet, amount_kobo=amount, category=TxCategory.WALLET_FUNDING, reference=f"coop:{reference}",
-                        description=f"Cooperative: {description}", initiated_by=actor or user_id, related_entity_type="coop")
+    from app.services.fund_guard import funding_authority
+    with funding_authority("system"):      # a cooperative payout or refund into the member's wallet
+        await credit_wallet(db, wallet=wallet, amount_kobo=amount, category=TxCategory.WALLET_FUNDING, reference=f"coop:{reference}",
+                            description=f"Cooperative: {description}", initiated_by=actor or user_id, related_entity_type="coop")

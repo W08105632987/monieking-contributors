@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useParams } from 'react-router-dom'
+import { isAxiosError } from 'axios'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowDownToLine, BellRing, BadgeCheck, Fingerprint, Landmark, Plus, ShieldAlert, Sparkles, PenLine, UserPlus, Lock } from 'lucide-react'
 import { cn, formatNaira } from '@/lib/utils'
@@ -10,6 +11,7 @@ import { initials } from './parts'
 import { useActingMe, useOfficerCustomer } from './officerApi'
 import { AlertsSheet, DetailsSheet, JoinSheet, NinSheet, PayInSheet, PayoutSheet, WithdrawSheet } from './sheets'
 import { InviteSheet, InvitesBlock, LoanSheet, LoansBlock, NewLoanSheet } from './loans'
+import { AddCustomerSheet } from './AddCustomerSheet'
 
 type Sheet = 'join' | 'pay' | 'withdraw' | 'nin' | 'alerts' | 'details' | 'payout' | 'newloan' | null
 
@@ -25,12 +27,25 @@ export default function OfficerCustomerPage() {
   const [afterNin, setAfterNin] = useState<'join' | null>(null)
   const [loanId, setLoanId] = useState<string | null>(null)
   const [inviteId, setInviteId] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
   const close = () => setSheet(null)
 
+  // Not in her list (they signed up on their own): offer to add them instead of a dead end.
+  if (isError && isAxiosError(error) && error.response?.status === 404 && customerId) {
+    return (
+      <CoopPage title="Customer" back="/officer/coop">
+        <Empty icon={<UserPlus className="h-7 w-7" />} title="Not in your cooperative list"
+          text="This customer signed up on their own, so they are not in your list yet. If they are with you, add them to run their cooperative with them." />
+        <div className="mt-4"><FlowButton onClick={() => setAdding(true)}><UserPlus className="h-4 w-4" />Add to my list</FlowButton></div>
+        <AddCustomerSheet open={adding} onClose={() => { setAdding(false); refetch() }} customer={{ id: customerId, name: 'This customer', phone: null }} />
+      </CoopPage>
+    )
+  }
   if (isError) return <CoopPage title="Customer" back="/officer/coop"><LoadError error={error} onRetry={() => refetch()} /></CoopPage>
   if (isLoading || !c) return <CoopPage title="Customer" back="/officer/coop"><div className="space-y-3"><Skel h="h-44" /><Skel h="h-28" /><Skel h="h-28" /></div></CoopPage>
 
   const verified = c.nin_verified
+  const own = !!c.own_account
   const restricted = c.restricted
   const history = (me?.history ?? []).slice(0, 8)
 
@@ -42,7 +57,7 @@ export default function OfficerCustomerPage() {
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/15 text-base font-extrabold">{initials(c.name)}</span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-base font-extrabold">{c.name}</p>
-            <p className="truncate text-xs text-green-200">{verified && c.verified_name && c.verified_name !== c.name ? `NIN name: ${c.verified_name}` : 'Managed by you'}</p>
+            <p className="truncate text-xs text-green-200">{own ? 'Has their own app account' : verified && c.verified_name && c.verified_name !== c.name ? `NIN name: ${c.verified_name}` : 'Managed by you'}</p>
           </div>
           {verified ? <BadgeCheck className="h-6 w-6 text-amber-300" aria-label="NIN verified" /> : null}
         </div>
@@ -75,7 +90,9 @@ export default function OfficerCustomerPage() {
                 <p className="mt-0.5 text-xs leading-relaxed text-amber-900 dark:text-amber-200">Until it is verified they cannot withdraw, request a loan, guarantee anyone or be guaranteed. They can only pay money in.</p>
               </div>
             </div>
-            {!c.locked && <div className="mt-3"><FlowButton onClick={() => setSheet('nin')}><Fingerprint className="h-4 w-4" />Verify NIN now</FlowButton></div>}
+            {own
+              ? <p className="mt-2 text-xs font-semibold text-amber-900 dark:text-amber-200">They verify their NIN in their own app.</p>
+              : !c.locked && <div className="mt-3"><FlowButton onClick={() => setSheet('nin')}><Fingerprint className="h-4 w-4" />Verify NIN now</FlowButton></div>}
           </motion.div>
         )}
         {verified && member && me?.restricted === false && c.is_member && (
@@ -104,7 +121,7 @@ export default function OfficerCustomerPage() {
       )}
 
       {/* details */}
-      <motion.div {...rise(3)} className="mt-3">
+      {!own && <motion.div {...rise(3)} className="mt-3">
         <Card onClick={() => setSheet('details')}>
           <div className="flex items-center gap-3">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-green-100 text-green-700 dark:bg-night-600 dark:text-night-100"><PenLine className="h-5 w-5" /></span>
@@ -117,10 +134,14 @@ export default function OfficerCustomerPage() {
             {(!c.bank || !c.next_of_kin_name) && !c.locked && <Pill tone="amber">Add</Pill>}
           </div>
         </Card>
-      </motion.div>
+      </motion.div>}
 
-      {member && verified && !c.locked && <LoansBlock c={c} onOpen={setLoanId} onNew={() => setSheet('newloan')} />}
-      {member && verified && !c.locked && <InvitesBlock c={c} onOpen={setInviteId} />}
+      {own && member && (
+        <p className="mt-3 rounded-2xl bg-white p-3.5 text-xs leading-relaxed text-green-700 shadow-card dark:bg-night-700 dark:text-night-100">Loans, guarantees and personal details are done by the customer in their own app. You can join them, pay in and withdraw for them.</p>
+      )}
+
+      {member && verified && !c.locked && !own && <LoansBlock c={c} onOpen={setLoanId} onNew={() => setSheet('newloan')} />}
+      {member && verified && !c.locked && !own && <InvitesBlock c={c} onOpen={setInviteId} />}
 
       {member && (
         <>

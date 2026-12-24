@@ -23,6 +23,7 @@ from app.services.user_service import resolve_user
 from app.services.wallet_service import credit_wallet, debit_wallet, get_or_create_wallet
 from app.services.pin_service import check_pin
 from app.utils.audit import log_action
+from app.services.fund_guard import funding_authority
 
 router = APIRouter(prefix="/customer-admin", tags=["customer-admin"])
 
@@ -192,10 +193,11 @@ async def fund_wallet(user_id: str, body: FundBody, director: DirectorOnly, db: 
     _watch_manual_money("credit", kobo, director, user)
     wallet = await get_or_create_wallet(db, user.id)
     ref = f"MANUAL-{uuid.uuid4().hex[:12].upper()}"
-    tx = await credit_wallet(
-        db, wallet=wallet, amount_kobo=kobo, category=TxCategory.WALLET_FUNDING, reference=ref,
-        description=f"Manual funding by director: {body.reason.strip()}", initiated_by=director.id,
-    )
+    with funding_authority("director"):    # a signed-in director, PIN checked above; the audit line below is what the watcher looks for
+        tx = await credit_wallet(
+            db, wallet=wallet, amount_kobo=kobo, category=TxCategory.WALLET_FUNDING, reference=ref,
+            description=f"Manual funding by director: {body.reason.strip()}", initiated_by=director.id,
+        )
     await log_action(db, actor_id=director.id, action="wallet.manual_funding", entity_type="user", entity_id=str(user.id),
                      new_value={"amount_kobo": kobo, "reason": body.reason.strip(), "reference": ref})
     await send_notification(
@@ -229,6 +231,50 @@ async def debit_wallet_manually(user_id: str, body: FundBody, director: Director
         type=NotificationType.WARNING, deep_link_url="/wallet",
     )
     return {"message": "Wallet debited", "reference": ref, "balance_kobo": tx.balance_after_kobo}
+
+
+class FreezeBody(BaseModel):
+    reason: str = Field(min_length=3, max_length=200)
+    pin: str
+
+
+class UnfreezeBody(BaseModel):
+    pin: str
+
+
+@router.post("/{user_id}/freeze-wallet")
+async def freeze_wallet(user_id: str, body: FreezeBody, director: DirectorOnly, db: AsyncSession = Depends(get_db)):
+    """Director freezes a wallet by hand. Nothing can be spent or sent from it until it is unfrozen. The customer sees a notice and a WhatsApp button for support."""
+    await check_pin(db, director, body.pin)
+    user = await _person(db, user_id)
+    wallet = await get_or_create_wallet(db, user.id)
+    if wallet.is_frozen:
+        raise HTTPException(status_code=409, detail="This wallet is already frozen")
+    wallet.is_frozen, wallet.frozen_reason, wallet.frozen_at, wallet.frozen_by_system = True, "director", datetime.now(timezone.utc), False
+    await log_action(db, actor_id=director.id, action="wallet.frozen_by_director", entity_type="user", entity_id=str(user.id), new_value={"reason": body.reason.strip()})
+    await send_notification(db, user_id=user.id, title="Your account is frozen", body="Your account is frozen. Please contact support.", type=NotificationType.WARNING)
+    return {"message": "Wallet frozen"}
+
+
+@router.post("/{user_id}/unfreeze-wallet")
+async def unfreeze_wallet(user_id: str, body: UnfreezeBody, director: DirectorOnly, db: AsyncSession = Depends(get_db)):
+    """Opens a frozen wallet again (including one the system froze) and clears the fund-guard alert for it."""
+    await check_pin(db, director, body.pin)
+    user = await _person(db, user_id)
+    wallet = await get_or_create_wallet(db, user.id)
+    if not wallet.is_frozen:
+        raise HTTPException(status_code=409, detail="This wallet is not frozen")
+    was = wallet.frozen_reason
+    wallet.is_frozen, wallet.frozen_reason, wallet.frozen_at, wallet.frozen_by_system = False, None, None, False
+    await log_action(db, actor_id=director.id, action="wallet.unfrozen_by_director", entity_type="user", entity_id=str(user.id), new_value={"was": was})
+    await send_notification(db, user_id=user.id, title="Your account is open again", body="Your account is no longer frozen. Thank you for your patience.", type=NotificationType.INFO)
+    await db.flush()
+    try:
+        from app.services.alert_service import resolve_alert
+        await resolve_alert(f"fund-guard:{wallet.id}", note=f"unfrozen by {director.full_name}")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"message": "Wallet unfrozen"}
 
 
 async def _risk(db: AsyncSession, user: User) -> dict:

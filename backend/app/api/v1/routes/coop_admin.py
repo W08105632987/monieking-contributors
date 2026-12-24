@@ -48,6 +48,26 @@ class ResetBody(BaseModel):
     confirm: str
 
 
+@router.get("/officer-managed")
+async def officer_managed(director: DirectorOnly, db: AsyncSession = Depends(get_db)):
+    """Cooperative members that officers joined for their customers: per officer, how many, how many still have no verified NIN
+    (those can only pay in), the money held for them, and what the officer paid in from her own wallet in the last 30 days."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import text
+    rows = (await db.execute(text(
+        "SELECT m.joined_by_officer_id::text AS oid, o.full_name, o.phone_number, count(*) AS members, "
+        "count(*) FILTER (WHERE NOT c.nin_linked) AS unverified, count(*) FILTER (WHERE m.coop_sms_enabled) AS alerts_on, COALESCE(sum(b.bal), 0) AS held "
+        "FROM coop_members m JOIN users o ON o.id = m.joined_by_officer_id JOIN users c ON c.id = m.user_id "
+        "LEFT JOIN (SELECT member_id, sum(delta_kobo) AS bal FROM coop_journal WHERE ledger = 'contribution' GROUP BY member_id) b ON b.member_id = m.id "
+        "WHERE m.joined_by_officer_id IS NOT NULL AND m.status = 'active' GROUP BY 1, 2, 3 ORDER BY members DESC"))).all()
+    paid = dict((await db.execute(text(
+        "SELECT w.owner_id::text, COALESCE(sum(t.amount_kobo), 0) FROM wallet_transactions t JOIN wallets w ON w.id = t.wallet_id "
+        "WHERE t.related_entity_type = 'coop_officer' AND t.type = 'debit' AND t.created_at >= :s GROUP BY 1"), {"s": datetime.now(timezone.utc) - timedelta(days=30)})).all())
+    officers = [{"officer_id": r[0], "name": r[1], "phone": r[2], "members": r[3], "unverified": r[4], "alerts_on": r[5], "held_kobo": int(r[6]), "paid_in_30d_kobo": int(paid.get(r[0], 0))} for r in rows]
+    return {"officers": officers, "members": sum(o["members"] for o in officers), "unverified": sum(o["unverified"] for o in officers),
+            "held_kobo": sum(o["held_kobo"] for o in officers), "paid_in_30d_kobo": sum(o["paid_in_30d_kobo"] for o in officers)}
+
+
 @router.get("/overview")
 async def overview(director: DirectorOnly, rules=R, db: AsyncSession = Depends(get_db)):
     await ops.kick_jobs(db, rules)

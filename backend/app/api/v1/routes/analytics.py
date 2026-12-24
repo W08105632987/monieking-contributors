@@ -76,3 +76,21 @@ async def visitors(
     end_date: date | None = None,
 ):
     return await svc.get_visitors(db, today=today, start_date=start_date, end_date=end_date)
+
+
+@router.get("/people")
+async def people(staff: DirectorOrAdmin, db: AsyncSession = Depends(get_db), range: str = "today", q: str | None = None):
+    """Everyone who touched the app in the period, signed in or not, from the server's own log as well as the browser tracker."""
+    from app.services import activity_service
+    return await activity_service.people(db, range if range in ("today", "7d", "30d") else "7d", q)
+
+
+@router.get("/people/activity")
+async def person_activity(staff: DirectorOrAdmin, key: str, db: AsyncSession = Depends(get_db), range: str = "7d"):
+    """Everything one person did (key like u:<id>, s:<session> or v:<visitor>): sign-ins, pages, taps, purchases with their outcome."""
+    from fastapi import HTTPException
+    from app.services import activity_service
+    try:
+        return await activity_service.activity(db, key, range if range in ("today", "7d", "30d") else "7d")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Unknown person")

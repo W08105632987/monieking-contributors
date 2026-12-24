@@ -71,8 +71,8 @@ function Christmas() {
   return (
     <>
       <Lights />
-      <Fall n={22} cls="mk-snow" size={[8, 22]} dur={[12, 22]} render={(_, px) => <Snowflake px={px} />} />
-      <Fall n={4} cls="mk-float" size={[18, 26]} dur={[18, 28]} render={(i, px) => <span style={{ fontSize: px }}>{['🎁', '⭐', '🔔', '🎄'][i % 4]}</span>} />
+      {/* Gentle snow only. (The falling gifts and ornaments were removed: they distracted from the screens and cost frames.) */}
+      <Fall n={16} cls="mk-snow" size={[8, 20]} dur={[14, 24]} render={(_, px) => <Snowflake px={px} />} />
     </>
   )
 }

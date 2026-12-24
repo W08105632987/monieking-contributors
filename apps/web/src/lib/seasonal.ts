@@ -31,9 +31,9 @@ export const SEASON_DECOR: Record<ActiveSeason, { items: string[]; greeting: str
 }
 
 /** Optional artwork slots. Files live in apps/web/public/seasonal/ and may be missing. */
-export type SeasonalSlot = 'header' | 'wallet'
+export type SeasonalSlot = 'header' | 'wallet' | 'banner'
 export const SEASONAL_IMAGES: Record<ActiveSeason, Partial<Record<SeasonalSlot, string>>> = {
-  christmas: { header: '/seasonal/christmas-header.webp', wallet: '/seasonal/christmas-wallet.webp' },
-  newyear:   { header: '/seasonal/newyear-header.webp' },
-  easter:    { header: '/seasonal/easter-header.webp' },
+  christmas: { header: '/seasonal/christmas-header.webp', wallet: '/seasonal/christmas-wallet.webp', banner: '/seasonal/christmas-banner.webp' },
+  newyear:   { header: '/seasonal/newyear-header.webp', banner: '/seasonal/newyear-banner.webp' },
+  easter:    { header: '/seasonal/easter-header.webp', banner: '/seasonal/easter-banner.webp' },
 }
