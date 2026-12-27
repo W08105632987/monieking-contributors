@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { memberFor } from '../format'
 import { useNavigate, useParams } from 'react-router-dom'
 import { CheckCircle2, ChevronRight, FileSignature, Lock } from 'lucide-react'
 import { formatNaira } from '@/lib/utils'
@@ -28,7 +29,7 @@ export default function InvitePage() {
         <div className="mb-3 flex items-center gap-3"><Avatar name={d.borrower.name} avatarUrl={d.borrower.avatar_url} size={56} />
           <div className="min-w-0"><p className="truncate font-extrabold text-green-900 dark:text-white">{d.borrower.name}</p>
             <div className="mt-1 flex flex-wrap items-center gap-1.5"><ReliabilityBadge pct={d.borrower.reliability_pct ?? null} has={!!d.borrower.has_history} />
-              <Pill>{d.borrower.loans_repaid ?? 0}/{d.borrower.loans_taken ?? 0} loans repaid</Pill>{!!d.borrower.months_member && <Pill>Member {d.borrower.months_member} mo</Pill>}</div></div></div>
+              <Pill>{d.borrower.loans_repaid ?? 0}/{d.borrower.loans_taken ?? 0} loans repaid</Pill>{(!!d.borrower.days_member || !!d.borrower.months_member) && <Pill>Member for {memberFor(d.borrower.days_member, d.borrower.months_member)}</Pill>}</div></div></div>
         <p className="text-xs font-semibold uppercase text-green-500 dark:text-night-300">asks you to guarantee</p>
         <FitAmount className="text-3xl font-extrabold text-green-900 dark:text-white">{formatNaira(d.amount_kobo)}</FitAmount>
         <p className="text-sm text-green-700 dark:text-night-200">of a {formatNaira(d.loan.principal_kobo)} loan ({d.loan.loan_no}, {d.loan.term_months} months){d.loan.purpose ? ` for "${d.loan.purpose}"` : ''}</p>

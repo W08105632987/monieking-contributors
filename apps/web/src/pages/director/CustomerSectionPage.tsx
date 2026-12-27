@@ -98,6 +98,7 @@ export default function CustomerSectionPage() {
                     </div>
                   ))}
                 </div>
+                {!!card.pending_withdrawal_kobo && <p className="mb-2 text-center text-[11px] font-semibold text-amber-700 dark:text-amber-300">{formatNaira(card.pending_withdrawal_kobo)} withdrawal waiting to be paid. It is not counted as withdrawn yet.</p>}
                 <div className="h-1.5 bg-green-50 dark:bg-night-600 rounded-full overflow-hidden">
                   <div className="h-full bg-green-600 dark:bg-night-400 rounded-full" style={{ width: `${Math.min(100, (card.total_days_contributed / 372) * 100)}%` }} />
                 </div>

@@ -1,4 +1,5 @@
 import { Avatar } from '@/components/ui/Avatar'
+import { memberFor } from '../format'
 import { EntryRow, ViewAll } from '../lists'
 import { useParams } from 'react-router-dom'
 import { MessageCircle, Phone, ShieldCheck } from 'lucide-react'
@@ -21,7 +22,7 @@ export default function MemberProfilePage() {
         <div className="mb-3 flex items-center gap-3"><Avatar name={p.name} avatarUrl={p.avatar_url} size={64} /><div><p className="text-lg font-extrabold text-green-900 dark:text-white">{p.name}</p><p className="text-xs text-green-600 dark:text-night-300">{p.card_no}</p></div></div>
         <div className="flex flex-wrap items-center gap-2"><ReliabilityBadge pct={p.reliability_pct} has={p.has_history} />{p.nin_linked && <Pill tone="green"><ShieldCheck className="h-3 w-3" />NIN verified</Pill>}{p.pool_listed && <Pill tone="blue">In guarantors' pool</Pill>}</div>
         <div className="mt-4 grid grid-cols-2 gap-4">
-          <Stat label="Member since" value={dShort(p.member_since)} sub={`${p.months_member} months`} />
+          <Stat label="Member since" value={dShort(p.member_since)} sub={`Member for ${memberFor(p.days_member, p.months_member)}`} />
           <Stat label="Own loans" value={`${p.loans_repaid}/${p.loans_taken}`} sub="repaid / taken" />
           <Stat label="Guaranteeing now" value={p.guarantees_active} />
           <Stat label="Ever guaranteed" value={p.guarantees_total} />

@@ -40,7 +40,7 @@ def _stats_from(rules: Rules, m: CoopMember, loans: list, g_rows: list, contrib:
     total = sum(1 for g, ls, a in g_rows if g in ("signed", "released"))
     act = [a for g, ls, a in g_rows if g == "signed" and ls in LOCKING]
     rel = logic.reliability_pct(on_time, reached, int(rules.get("reliability_min_history")))
-    return {"member_since": m.registered_at.date().isoformat(), "months_member": round((rules.now() - m.registered_at).days / 30.4, 1),
+    return {"member_since": m.registered_at.date().isoformat(), "months_member": round((rules.now() - m.registered_at).days / 30.4, 1), "days_member": (rules.now() - m.registered_at).days,
             "loans_taken": len(loans), "loans_repaid": sum(1 for l in loans if l.status in ("repaid", "awaiting_final_release")),
             "reliability_pct": rel, "has_history": rel is not None,
             "guarantees_active": len(act), "guarantees_total": total, "guaranteed_active_kobo": sum(act),
@@ -105,7 +105,7 @@ async def profile(db: AsyncSession, rules: Rules, viewer_user: User, viewer: Opt
     tu = await db.get(User, target.user_id)
     s = await stats(db, rules, target)
     out = {"member_id": str(target.id), "name": tu.full_name, "avatar_url": tu.avatar_url, "card_no": target.card_no, "status": target.status,
-           "member_since": s["member_since"], "months_member": s["months_member"], "loans_taken": s["loans_taken"],
+           "member_since": s["member_since"], "months_member": s["months_member"], "days_member": s["days_member"], "loans_taken": s["loans_taken"],
            "loans_repaid": s["loans_repaid"], "reliability_pct": s["reliability_pct"], "has_history": s["has_history"],
            "guarantees_active": s["guarantees_active"], "guarantees_total": s["guarantees_total"],
            "pool_listed": target.pool_listed, "pool_offer_kobo": target.pool_offer_kobo, "pool_note": target.pool_note,
@@ -135,7 +135,7 @@ async def pool_list(db: AsyncSession, rules: Rules, viewer: CoopMember) -> list[
         s = await stats(db, rules, m)
         free = s["free_kobo"]
         avail = min(m.pool_offer_kobo, free) if m.pool_offer_kobo else free
-        out.append({"member_id": str(m.id), "name": u.full_name, "avatar_url": u.avatar_url, "card_no": m.card_no, "months_member": s["months_member"],
+        out.append({"member_id": str(m.id), "name": u.full_name, "avatar_url": u.avatar_url, "card_no": m.card_no, "months_member": s["months_member"], "days_member": s["days_member"],
                     "offer_kobo": m.pool_offer_kobo, "available_kobo": max(avail, 0), "reliability_pct": s["reliability_pct"],
                     "has_history": s["has_history"], "guarantees_active": s["guarantees_active"], "guarantees_total": s["guarantees_total"],
                     "loans_taken": s["loans_taken"], "note": m.pool_note, "whatsapp_link": wa_link(u.phone_number) if m.pool_whatsapp_ok else None})
@@ -144,6 +144,31 @@ async def pool_list(db: AsyncSession, rules: Rules, viewer: CoopMember) -> list[
 
 
 # ── transparency ──────────────────────────────────────────────────────────
+# What "contributed" and "withdrawn" mean on the transparency page. Only these two kinds of money movement count, by their entry type:
+#   IN   money members paid in (joining payment and top-ups)
+#   OUT  money that actually LEFT the cooperative to a member: an instant withdrawal, a membership closed and paid out, or a requested
+#        withdrawal on the day a director PAID it.
+# Everything else is not a contribution or a withdrawal and must not move these figures: a requested withdrawal that is still pending (money is
+# held, not paid), a rejected or cancelled one and the "returned" entry that undoes it, loan repayments, membership fees.
+IN_TYPES = ["registration", "contribution"]
+OUT_TYPES = ["withdrawal", "closure_payout", "withdrawal_paid"]
+
+
+def flows_by_day(rows) -> dict:
+    days = defaultdict(lambda: {"in": 0, "out": 0})
+    for at, ledger_name, entry_type, reference, delta in rows:
+        k = at.date().isoformat()
+        if entry_type in IN_TYPES and ledger_name == "contribution" and delta > 0:
+            days[k]["in"] += delta
+        elif entry_type == "withdrawal_paid" and ledger_name == "withdrawal_pending" and delta < 0:
+            days[k]["out"] += -delta
+        elif entry_type == "closure_payout" and ledger_name == "contribution" and delta < 0:
+            days[k]["out"] += -delta
+        elif entry_type == "withdrawal" and ledger_name == "contribution" and delta < 0 and str(reference or "").startswith("wd:"):
+            days[k]["out"] += -delta          # an instant withdrawal (paid at once). Requested ones ("wdr:") count when paid, above.
+    return days
+
+
 async def transparency(db: AsyncSession, rules: Rules, start: date, end: date) -> dict:
     if end < start:
         raise CoopError("The end date is before the start date")
@@ -151,15 +176,10 @@ async def transparency(db: AsyncSession, rules: Rules, start: date, end: date) -
         raise CoopError("Please choose a range of under 800 days")
     lo = datetime(start.year, start.month, start.day, tzinfo=timezone.utc)
     hi = datetime(end.year, end.month, end.day, tzinfo=timezone.utc) + timedelta(days=1)
-    rows = (await db.execute(select(CoopJournal.effective_at, CoopJournal.entry_type, CoopJournal.delta_kobo).where(
-        CoopJournal.ledger == "contribution", CoopJournal.effective_at >= lo, CoopJournal.effective_at < hi))).all()
-    days = defaultdict(lambda: {"in": 0, "out": 0})
-    for at, et, d in rows:
-        k = at.date().isoformat()
-        if d > 0:
-            days[k]["in"] += d
-        else:
-            days[k]["out"] += -d
+    rows = (await db.execute(select(CoopJournal.effective_at, CoopJournal.ledger, CoopJournal.entry_type, CoopJournal.reference, CoopJournal.delta_kobo).where(
+        CoopJournal.effective_at >= lo, CoopJournal.effective_at < hi,
+        CoopJournal.entry_type.in_(IN_TYPES + OUT_TYPES)))).all()
+    days = flows_by_day(rows)
     series, d = [], start
     while d <= end:
         v = days[d.isoformat()]

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { memberFor } from '../format'
 import { useNavigate } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { ArrowDownToLine, BarChart3, ChevronRight, Coins, HeartHandshake, Lock, PiggyBank, Plus, Sparkles, Users } from 'lucide-react'
@@ -132,7 +133,7 @@ export default function CoopHomePage() {
 
       <SectionTitle>Your track record</SectionTitle>
       <Card><div className="grid grid-cols-3 gap-3">
-        <Stat label="Member for" value={`${m.months_member}m`} />
+        <Stat label="Member for" value={memberFor(m.days_member, m.months_member)} />
         <Stat label="Loans repaid" value={`${m.loans_repaid}/${m.loans_taken}`} />
         <Stat label="Guaranteeing" value={m.guarantees_active} sub={`max ${r.guarantee_max_active}`} />
       </div></Card>

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Info } from 'lucide-react'
-import { formatNaira } from '@/lib/utils'
+import { wholeNaira as formatNaira } from '../format'
 import { useTransparency } from '../api'
 import { bucketSeries } from '../chart'
 import { Bar, Card, CoopPage, SectionTitle, Skel, Stat, compactNaira, dDay, dShort, inputCls, pctText } from '../ui'

@@ -20,7 +20,7 @@ export interface PublicRules {
 }
 
 export interface MemberSummary {
-  member_id: string; card_no: string; status: string; member_since: string; months_member: number
+  member_id: string; card_no: string; status: string; member_since: string; months_member: number; days_member?: number
   loans_taken: number; loans_repaid: number; reliability_pct: number | null; has_history: boolean
   guarantees_active: number; guarantees_total: number; guaranteed_active_kobo: number
   contribution_kobo: number; locked_kobo: number; free_kobo: number
@@ -80,7 +80,7 @@ export interface CoopStatus {
 }
 
 export interface PoolEntry {
-  member_id: string; name: string; card_no: string; months_member: number; offer_kobo: number
+  member_id: string; name: string; card_no: string; months_member: number; days_member?: number; offer_kobo: number
   available_kobo: number; reliability_pct: number | null; has_history: boolean; guarantees_active: number
   guarantees_total: number; loans_taken: number; note: string | null; whatsapp_link: string | null; avatar_url?: string | null
 }
@@ -94,13 +94,13 @@ export interface InviteRow {
 export interface InviteDetail {
   guarantee_id: string; status: string; amount_kobo: number; expires_at: string
   loan: { loan_no: string; principal_kobo: number; interest_kobo: number; term_months: number; status: string; purpose: string | null }
-  borrower: { member_id: string; name: string; card_no: string; avatar_url?: string | null; reliability_pct?: number | null; has_history?: boolean; loans_taken?: number; loans_repaid?: number; months_member?: number }
+  borrower: { member_id: string; name: string; card_no: string; avatar_url?: string | null; reliability_pct?: number | null; has_history?: boolean; loans_taken?: number; loans_repaid?: number; months_member?: number; days_member?: number }
   contract_text: string | null; contract_version: string; ticks: { key: string; label: string }[]
   free_kobo: number; needs_free_kobo: number; eligible: boolean
 }
 
 export interface ProfileData {
-  member_id: string; name: string; avatar_url?: string | null; card_no: string; status: string; member_since: string; months_member: number
+  member_id: string; name: string; avatar_url?: string | null; card_no: string; status: string; member_since: string; months_member: number; days_member?: number
   loans_taken: number; loans_repaid: number; reliability_pct: number | null; has_history: boolean
   guarantees_active: number; guarantees_total: number; pool_listed: boolean; pool_offer_kobo: number
   pool_note: string | null; nin_linked: boolean; you_are: 'self' | 'director' | 'guarantor' | 'member'

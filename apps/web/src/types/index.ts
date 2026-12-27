@@ -341,6 +341,7 @@ export interface CustomerCardOverview {
   days_remaining: number
   total_contributed_kobo: number
   total_withdrawn_kobo: number
+  pending_withdrawal_kobo?: number
   available_balance_kobo: number
   withdrawal_history: {
     id: string

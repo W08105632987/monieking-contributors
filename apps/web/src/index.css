@@ -473,6 +473,10 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 /* The bottom navigation would sit right on top of the keyboard and cover the field being typed into, so it slides away while typing. */
 #app-bottom-nav { transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .kb-open #app-bottom-nav { transform: translateY(110%); pointer-events: none; }
+/* Pay / Continue bars are pinned "above the bottom navigation" (bottom: var(--bottom-nav-height)). While typing the navigation is gone, so those bars must
+   drop to sit directly on top of the keyboard instead of floating in the middle of the screen over the field. The keyboard's own height is
+   added where the phone covers the page with it (iOS); on phones that shrink the page for it (Android) that part is 0. */
+html.kb-open { --bottom-nav-height: var(--kb-inset, 0px) !important; }
 /* never let a tapped field sit hard against the top or bottom edge */
 input, textarea, select { scroll-margin-block: 96px; }
 

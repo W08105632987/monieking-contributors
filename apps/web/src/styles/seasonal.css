@@ -48,7 +48,16 @@
 @keyframes mk-sway { 0%, 100% { transform: rotate(-1.5deg); } 50% { transform: rotate(1.5deg); } }
 .mk-sway { transform-origin: 50% 0; animation: mk-sway 6s ease-in-out infinite; }
 
-.mk-lights, .mk-bunting { position: absolute; left: 0; right: 0; top: 0; width: 100%; height: 44px; }
+.mk-lights, .mk-bunting { position: absolute; left: 0; right: 0; top: 0; width: 100%; height: 24px; }
+
+/* Decorations along the top edge are a peek, not a cover: slim, fading out below, gone on scroll and while the keyboard is open. */
+.mk-art-header, .mk-lights, .mk-bunting {
+  -webkit-mask-image: linear-gradient(to bottom, #000 55%, transparent 100%); mask-image: linear-gradient(to bottom, #000 55%, transparent 100%);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.mk-art-header { height: 26px; }
+.mk-scrolled .mk-art-header, .mk-scrolled .mk-lights, .mk-scrolled .mk-bunting { opacity: 0; transform: translateY(-8px); }
+html.kb-open .mk-art-header, html.kb-open .mk-lights, html.kb-open .mk-bunting { opacity: 0; }
 
 /* Optional artwork */
 .mk-art { display: block; pointer-events: none; user-select: none; }

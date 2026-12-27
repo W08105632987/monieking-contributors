@@ -649,15 +649,13 @@ async def get_customer_overview(
         select(Withdrawal).where(Withdrawal.card_id.in_(card_ids)).order_by(Withdrawal.requested_at.desc())
     )
     withdrawals_by_card: dict = {}
-    withdrawn_by_card: dict = {}
     for w in all_withdrawals_result.scalars().all():
         withdrawals_by_card.setdefault(w.card_id, []).append(w)
-        if w.status == WithdrawalStatus.PAID:
-            withdrawn_by_card[w.card_id] = withdrawn_by_card.get(w.card_id, 0) + w.requested_amount_kobo
 
     card_overviews = []
+    from app.services.card_figures import card_figures
     for card in cards:
-        total_withdrawn_kobo = withdrawn_by_card.get(card.id, 0)
+        fig = card_figures(card.total_contributed_kobo, withdrawals_by_card.get(card.id, []))
         card_overviews.append({
             "id":                     str(card.id),
             "card_type":              card.card_type.value,
@@ -666,9 +664,11 @@ async def get_customer_overview(
             "created_at":             card.created_at,
             "total_days_contributed": card.total_days_contributed,
             "days_remaining":         372 - card.total_days_contributed,
-            "total_contributed_kobo": card.total_contributed_kobo,
-            "total_withdrawn_kobo":   total_withdrawn_kobo,
-            "available_balance_kobo": card.total_contributed_kobo - total_withdrawn_kobo,
+            # Contributed = all ever paid onto the card; Withdrawn = PAID withdrawals only; Available = the difference (services/card_figures.py)
+            "total_contributed_kobo": fig["contributed_kobo"],
+            "total_withdrawn_kobo":   fig["withdrawn_kobo"],
+            "pending_withdrawal_kobo": fig["pending_withdrawal_kobo"],
+            "available_balance_kobo": fig["available_kobo"],
             "withdrawal_history": [
                 {
                     "id":                    str(w.id),

@@ -28,8 +28,8 @@ export const KEYBOARD_MIN_INSET = 80
 const EDITABLE = 'input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=button]):not([type=submit]), textarea, select, [contenteditable=true]'
 
 /** Pure: is a field (even partly) outside the visible area, or too close to its edges? Then it needs scrolling into view. */
-export function needsReveal(rect: { top: number; bottom: number }, view: { top: number; height: number }, margin = 28): boolean {
-  return rect.bottom > view.top + view.height - margin || rect.top < view.top + margin
+export function needsReveal(rect: { top: number; bottom: number }, view: { top: number; height: number }, margin = 28, bottomPad = 0): boolean {
+  return rect.bottom > view.top + view.height - margin - bottomPad || rect.top < view.top + margin
 }
 
 /** Pixels the keyboard takes from the page, however the browser handles it: by covering it (iOS) or by shrinking the page (Android with resizes-content). */
@@ -62,7 +62,8 @@ export function initKeyboardLayout(): void {
   const reveal = (el: HTMLElement) => {
     const view = vv ? { top: vv.offsetTop, height: vv.height } : { top: 0, height: window.innerHeight }
     // Only when it is not already comfortably visible. 'auto' (instant) while the keyboard is still moving, so two animations never fight.
-    if (needsReveal(el.getBoundingClientRect(), view)) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' })
+    // A Pay / Continue bar now sits on top of the keyboard, so the field must clear it too (about 96px).
+    if (needsReveal(el.getBoundingClientRect(), view, 28, 96)) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' })
   }
 
   vv?.addEventListener('resize', () => {

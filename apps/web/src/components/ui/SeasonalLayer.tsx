@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useSeason } from '@/hooks/useSeasonal'
 import { seasonGreeting, type ActiveSeason } from '@/lib/seasonal'
@@ -182,14 +182,29 @@ export function SeasonalLayer() {
     return () => clearTimeout(t)
   }, [season])
 
+  // The garland only decorates the top of a page at rest: the moment anything scrolls it slides away, so it can never sit on top of a header
+  // someone is trying to read or tap. (CSS does the hiding; this only flips a class, without re-rendering.)
+  const layer = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!season) return
+    const onScroll = (e: Event) => {
+      const t = e.target as Element | Document
+      const top = t === document ? window.scrollY : (t as Element).scrollTop ?? 0
+      layer.current?.classList.toggle('mk-scrolled', top > 16)
+    }
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    return () => document.removeEventListener('scroll', onScroll, true)
+  }, [season])
+
   if (!season) return null
   const Scene = ART[season]
 
   return (
     <>
-      <div aria-hidden="true" className="mk-season pointer-events-none fixed inset-0 z-[35] overflow-hidden">
+      <div ref={layer} aria-hidden="true" className="mk-season pointer-events-none fixed inset-0 z-[35] overflow-hidden">
         <Scene />
-        <SeasonalArt slot="header" className="absolute left-0 top-0 w-full max-h-24 object-cover object-top" />
+        {/* A slim garland along the very top edge, faded at its lower edge. It used to be up to 96px tall and opaque, which hid page headers. */}
+        <SeasonalArt slot="header" className="mk-art-header absolute left-0 top-0 w-full object-cover object-top" />
       </div>
       <AnimatePresence>
         {greet && (

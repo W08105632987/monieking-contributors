@@ -26,6 +26,7 @@ describe('needsReveal', () => {
   it('scrolls for a field hidden behind the keyboard', () => { expect(needsReveal({ top: 500, bottom: 560 }, view)).toBe(true) })
   it('scrolls for a field touching the bottom edge', () => { expect(needsReveal({ top: 340, bottom: 395 }, view)).toBe(true) })
   it('scrolls for a field pushed above the top', () => { expect(needsReveal({ top: -20, bottom: 30 }, view)).toBe(true) })
+  it('keeps a field clear of a bar docked on the keyboard', () => { expect(needsReveal({ top: 280, bottom: 340 }, view, 28, 96)).toBe(true); expect(needsReveal({ top: 280, bottom: 340 }, view)).toBe(false) })
   it('respects an offset visual viewport', () => { expect(needsReveal({ top: 120, bottom: 170 }, { top: 100, height: 300 })).toBe(true) })
 })
 

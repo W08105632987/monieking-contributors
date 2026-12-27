@@ -1,10 +1,11 @@
 import { sheetMotion } from '@/lib/motion'
+import { wholeNaira } from './format'
 import { StepUpHost } from './auth'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeft, Bell, FlaskConical, Home, X } from 'lucide-react'
-import { cn, formatNairaAmount, formatNairaNumber } from '@/lib/utils'
+import { cn, formatNairaNumber } from '@/lib/utils'
 import { Avatar } from '@/components/ui/Avatar'
 import { BrandBlobLogo } from '@/components/brand/BrandBlobLogo'
 import { useAuthStore } from '@/store/auth.store'
@@ -19,12 +20,9 @@ export const dShort = (iso: string) =>
 export const dDay = (iso: string) =>
   new Date(iso.length === 10 ? iso + 'T00:00:00' : iso).toLocaleDateString('en-NG', { day: 'numeric', month: 'short' })
 export const nairaNum = (kobo: number) => formatNairaNumber(kobo)
-export const compactNaira = (kobo: number) => {
-  const n = kobo / 100
-  if (Math.abs(n) >= 1_000_000) return `₦${+(n / 1_000_000).toFixed(1)}M`
-  if (Math.abs(n) >= 1_000) return `₦${+(n / 1_000).toFixed(1)}K`
-  return formatNairaAmount(n)
-}
+/** Used to print "₦5.5K". People did not understand that, so it now prints the whole figure: ₦5,500. */
+export const compactNaira = (kobo: number) => wholeNaira(kobo)
+export { memberFor, wholeNaira } from './format'
 
 export function TestBanner({ className }: { className?: string }) {
   return (

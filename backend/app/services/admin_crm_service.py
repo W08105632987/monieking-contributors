@@ -20,6 +20,14 @@ from app.services.user_service import build_user_response, resolve_user
 from app.services.customer_stats_service import date_range_filters
 
 
+
+def _figures_json(card, withdrawals) -> dict:
+    """The card's three figures (see services/card_figures.py), under the field names the screens already use."""
+    from app.services.card_figures import card_figures
+    f = card_figures(card.total_contributed_kobo, withdrawals)
+    return {"total_contributed_kobo": f["contributed_kobo"], "total_withdrawn_kobo": f["withdrawn_kobo"],
+            "pending_withdrawal_kobo": f["pending_withdrawal_kobo"], "available_balance_kobo": f["available_kobo"]}
+
 async def search_customers(
     db: AsyncSession, *, query: str | None, page: int, page_size: int,
 ) -> tuple[list[User], int]:
@@ -69,23 +77,8 @@ async def get_customer_full_profile(db: AsyncSession, user_ref: str) -> dict | N
         select(Withdrawal).where(Withdrawal.card_id.in_(card_ids)).order_by(Withdrawal.requested_at.desc())
     )).scalars().all() if card_ids else []
     withdrawals_by_card: dict[uuid.UUID, list[Withdrawal]] = {}
-    withdrawn_by_card: dict[uuid.UUID, int] = {}
     for w in withdrawals:
         withdrawals_by_card.setdefault(w.card_id, []).append(w)
-        if w.status == WithdrawalStatus.PAID:
-            withdrawn_by_card[w.card_id] = withdrawn_by_card.get(w.card_id, 0) + w.requested_amount_kobo
-
-    # Un-withdrawn balance per card — same ground truth as
-    # customer_stats_service (sum of records not yet marked withdrawn),
-    # not the derived total_contributed_kobo-minus-withdrawals figure.
-    unwithdrawn_by_card: dict[uuid.UUID, int] = {}
-    if card_ids:
-        rows = (await db.execute(
-            select(ContributionRecord.card_id, ContributionRecord.amount_kobo)
-            .where(ContributionRecord.card_id.in_(card_ids), ContributionRecord.is_withdrawn == False)  # noqa: E712
-        )).all()
-        for card_id, amount in rows:
-            unwithdrawn_by_card[card_id] = unwithdrawn_by_card.get(card_id, 0) + amount
 
     card_overviews = [
         {
@@ -95,9 +88,7 @@ async def get_customer_full_profile(db: AsyncSession, user_ref: str) -> dict | N
             "status": card.status.value,
             "created_at": card.created_at,
             "total_days_contributed": card.total_days_contributed,
-            "total_contributed_kobo": card.total_contributed_kobo,
-            "total_withdrawn_kobo": withdrawn_by_card.get(card.id, 0),
-            "available_balance_kobo": unwithdrawn_by_card.get(card.id, 0),
+            **_figures_json(card, withdrawals_by_card.get(card.id, [])),
             "withdrawal_history": [
                 {
                     "id": str(w.id),

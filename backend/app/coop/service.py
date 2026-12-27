@@ -638,7 +638,7 @@ async def open_invite(db: AsyncSession, rules: Rules, g: CoopGuarantee, user: Us
                      "term_months": loan.term_months, "status": loan.status, "purpose": loan.purpose},
             "borrower": {"member_id": str(bm.id), "name": bu.full_name, "card_no": bm.card_no, "avatar_url": bu.avatar_url,
                          "reliability_pct": bs["reliability_pct"], "has_history": bs["has_history"], "loans_taken": bs["loans_taken"],
-                         "loans_repaid": bs["loans_repaid"], "months_member": bs["months_member"]},
+                         "loans_repaid": bs["loans_repaid"], "months_member": bs["months_member"], "days_member": bs["days_member"]},
             "contract_text": text_, "contract_version": contract.VERSION, "ticks": [{"key": k, "label": l} for k, l in contract.TICKS],
             "free_kobo": free, "needs_free_kobo": need_funds, "eligible": free >= need_funds}
 
